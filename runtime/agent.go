@@ -118,6 +118,9 @@ func (a *Agent) Run(ctx context.Context, sessionID string, history []Message, us
 		default:
 		}
 
+		// messages holds the full conversation context sent to the LLM:
+		// session history, the current user message, and all assistant
+		// replies and tool results accumulated during this run.
 		messages := promptCtx.GetMessages()
 		log.Printf("[Agent] Sending %d messages to AI", len(messages))
 
