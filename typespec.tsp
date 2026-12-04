@@ -96,6 +96,7 @@ namespace MultisAgent {
     tool_result: "tool_result",
     error: "error",
     done: "done",
+    usage: "usage",
   }
 
   model ReasoningData {
@@ -125,9 +126,15 @@ namespace MultisAgent {
     finish_reason: FinishReason;
   }
 
+  model UsageData {
+    prompt_tokens: int32;
+    completion_tokens: int32;
+    context_size?: int32;
+  }
+
   model ServerEvent {
     type: ServerEventType;
-    data: ReasoningData | MessageData | ToolCallData | ToolResultData | ErrorData | DoneData;
+    data: ReasoningData | MessageData | ToolCallData | ToolResultData | ErrorData | DoneData | UsageData;
   }
 
   #endregion

@@ -10,6 +10,7 @@ const (
 	EventTypeToolResult ServerEventType = "tool_result"
 	EventTypeError      ServerEventType = "error"
 	EventTypeDone       ServerEventType = "done"
+	EventTypeUsage      ServerEventType = "usage"
 )
 
 // ServerEvent базовая структура SSE события
@@ -49,6 +50,13 @@ type ErrorData struct {
 // DoneData данные события завершения
 type DoneData struct {
 	FinishReason string `json:"finish_reason"`
+}
+
+// UsageData данные события использования токенов
+type UsageData struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	ContextSize      int `json:"context_size,omitempty"`
 }
 
 // FinishReason причины завершения

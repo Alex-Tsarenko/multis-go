@@ -216,10 +216,24 @@ func (c *GeminiClient) StreamLLMResponse(ctx context.Context, messages []Message
 				} `json:"content"`
 				FinishReason string `json:"finishReason"`
 			} `json:"candidates"`
+			UsageMetadata *struct {
+				PromptTokens     int `json:"promptTokenCount"`
+				CompletionTokens int `json:"candidatesTokenCount"`
+			} `json:"usageMetadata"`
 		}
 
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+
+		if chunk.UsageMetadata != nil {
+			eventChan <- models.ServerEvent{
+				Type: models.EventTypeUsage,
+				Data: models.UsageData{
+					PromptTokens:     chunk.UsageMetadata.PromptTokens,
+					CompletionTokens: chunk.UsageMetadata.CompletionTokens,
+				},
+			}
 		}
 
 		for _, cand := range chunk.Candidates {

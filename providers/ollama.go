@@ -247,8 +247,10 @@ func (c *OllamaClient) StreamLLMResponse(ctx context.Context, messages []Message
 				Thinking  string           `json:"thinking"`
 				ToolCalls []ollamaToolCall `json:"tool_calls"`
 			} `json:"message"`
-			Done       bool   `json:"done"`
-			DoneReason string `json:"done_reason"`
+			Done            bool   `json:"done"`
+			DoneReason      string `json:"done_reason"`
+			PromptEvalCount int    `json:"prompt_eval_count"`
+			EvalCount       int    `json:"eval_count"`
 		}
 
 		if err := json.Unmarshal([]byte(line), &chunk); err != nil {
@@ -298,6 +300,16 @@ func (c *OllamaClient) StreamLLMResponse(ctx context.Context, messages []Message
 
 		if chunk.Done {
 			response.FinishReason = normalizeFinishReason(chunk.DoneReason)
+			if chunk.PromptEvalCount > 0 || chunk.EvalCount > 0 {
+				eventChan <- models.ServerEvent{
+					Type: models.EventTypeUsage,
+					Data: models.UsageData{
+						PromptTokens:     chunk.PromptEvalCount,
+						CompletionTokens: chunk.EvalCount,
+						ContextSize:      c.numCtx,
+					},
+				}
+			}
 		}
 	}
 

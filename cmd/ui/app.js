@@ -10,16 +10,55 @@ const createSessionBtn = document.getElementById('createSession');
 const modelSelect = document.getElementById('model');
 const workspaceInput = document.getElementById('workspace');
 const securityModeSelect = document.getElementById('securityMode');
-const historyList = document.getElementById('history-list');
+
+let promptHistory = [];
+let historyIndex = -1;
+let savedDraft = '';
 
 document.getElementById('createSession').addEventListener('click', createSession);
 actionBtn.addEventListener('click', handleActionClick);
-document.getElementById('message').addEventListener('keydown', (e) => {
+
+function autoResize() {
+    messageEl.style.height = 'auto';
+    messageEl.style.height = Math.min(messageEl.scrollHeight, 200) + 'px';
+}
+
+function navigateHistory(dir) {
+    if (promptHistory.length === 0) return;
+    if (historyIndex === -1) {
+        savedDraft = messageEl.value;
+    }
+    historyIndex += dir;
+    if (historyIndex < 0) {
+        historyIndex = -1;
+        messageEl.value = savedDraft;
+    } else {
+        if (historyIndex >= promptHistory.length) {
+            historyIndex = promptHistory.length - 1;
+        }
+        messageEl.value = promptHistory[promptHistory.length - 1 - historyIndex];
+    }
+    autoResize();
+    messageEl.selectionStart = messageEl.selectionEnd = messageEl.value.length;
+}
+
+messageEl.addEventListener('input', autoResize);
+messageEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         if (!isRunning) {
             sendMessage();
         }
+        return;
+    }
+    const caretAtStart = messageEl.selectionStart === 0 && messageEl.selectionEnd === 0;
+    const caretAtEnd = messageEl.selectionStart === messageEl.value.length && messageEl.selectionEnd === messageEl.value.length;
+    if (e.key === 'ArrowUp' && caretAtStart && historyIndex < promptHistory.length - 1) {
+        e.preventDefault();
+        navigateHistory(1);
+    } else if (e.key === 'ArrowDown' && caretAtEnd && historyIndex > -1) {
+        e.preventDefault();
+        navigateHistory(-1);
     }
 });
 
@@ -157,18 +196,16 @@ async function loadPromptHistory() {
         const res = await fetch('/prompts/history?limit=30');
         if (res.ok) {
             const items = await res.json();
-            if (historyList) {
-                historyList.innerHTML = '';
-                const seen = new Set();
-                items.forEach((item) => {
-                    if (!seen.has(item.prompt)) {
-                        seen.add(item.prompt);
-                        const opt = document.createElement('option');
-                        opt.value = item.prompt;
-                        historyList.appendChild(opt);
-                    }
-                });
-            }
+            const seen = new Set();
+            const prompts = [];
+            items.forEach((item) => {
+                if (item.prompt && !seen.has(item.prompt)) {
+                    seen.add(item.prompt);
+                    prompts.push(item.prompt);
+                }
+            });
+            // API returns newest first; store chronologically (oldest -> newest)
+            promptHistory = prompts.reverse();
         }
     } catch (e) {
         console.error('Failed to load prompt history:', e);
@@ -226,7 +263,10 @@ async function sendMessage() {
     }
 
     appendMessage('user', content);
+    promptHistory.push(content);
+    historyIndex = -1;
     messageEl.value = '';
+    autoResize();
     setRunningState(true);
     updateStatus('Running...');
 
@@ -294,6 +334,11 @@ function connectStream() {
     eventSource.addEventListener('error', (e) => {
         const data = JSON.parse(e.data);
         appendMessage('error', data.message);
+    });
+
+    eventSource.addEventListener('usage', (e) => {
+        const data = JSON.parse(e.data);
+        updateContextUsage(data);
     });
 
     eventSource.addEventListener('done', (e) => {
@@ -417,6 +462,17 @@ function appendMessage(role, content, append = false) {
 
 function updateStatus(text) {
     statusEl.textContent = text;
+}
+
+function updateContextUsage(data) {
+    const el = document.getElementById('ctxUsage');
+    if (!el) return;
+    const fmt = (n) => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
+    el.textContent = data.context_size > 0
+        ? `ctx ${fmt(data.prompt_tokens)}/${fmt(data.context_size)}`
+        : `ctx ${fmt(data.prompt_tokens)}`;
+    el.title = `prompt: ${data.prompt_tokens} tokens, completion: ${data.completion_tokens} tokens` +
+        (data.context_size > 0 ? `, context size: ${data.context_size}` : '');
 }
 
 // Цитирование выделенного текста в ленте

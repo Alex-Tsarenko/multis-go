@@ -113,6 +113,9 @@ func (c *DeepSeekClient) StreamLLMResponse(ctx context.Context, messages []Messa
 		"model":    c.model,
 		"messages": toOpenAIMessages(messages),
 		"stream":   true,
+		"stream_options": map[string]any{
+			"include_usage": true,
+		},
 	}
 	if len(tools) > 0 {
 		requestBody["tools"] = toFunctionTools(tools)
@@ -176,10 +179,24 @@ func (c *DeepSeekClient) StreamLLMResponse(ctx context.Context, messages []Messa
 				} `json:"delta"`
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
+			Usage *struct {
+				PromptTokens     int `json:"prompt_tokens"`
+				CompletionTokens int `json:"completion_tokens"`
+			} `json:"usage"`
 		}
 
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+
+		if chunk.Usage != nil {
+			eventChan <- models.ServerEvent{
+				Type: models.EventTypeUsage,
+				Data: models.UsageData{
+					PromptTokens:     chunk.Usage.PromptTokens,
+					CompletionTokens: chunk.Usage.CompletionTokens,
+				},
+			}
 		}
 
 		if len(chunk.Choices) == 0 {

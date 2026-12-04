@@ -175,8 +175,7 @@ main {
     gap: 10px;
 }
 
-.input-area textarea,
-.input-area input {
+.input-area textarea {
     flex: 1;
     padding: 12px;
     background: #2d2d2d;
@@ -184,9 +183,12 @@ main {
     color: #d4d4d4;
     border-radius: 4px;
     resize: none;
-    height: 60px;
+    min-height: 60px;
+    max-height: 200px;
     font-family: inherit;
     font-size: 14px;
+    line-height: 1.4;
+    overflow-y: auto;
 }
 
 .input-area button {
@@ -228,6 +230,14 @@ footer {
     border-top: 1px solid #333;
     font-size: 14px;
     color: #888;
+    display: flex;
+    justify-content: space-between;
+}
+
+#ctxUsage {
+    color: #4ec9b0;
+    font-family: monospace;
+    font-size: 12px;
 }
 
 .workspace-picker {

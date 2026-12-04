@@ -29,14 +29,14 @@
         <main>
             <div id="chat" class="chat"></div>
             <div class="input-area">
-                <input list="history-list" id="message" placeholder="Enter your message... (use arrow down for history)" autocomplete="off" />
-                <datalist id="history-list"></datalist>
+                <textarea id="message" rows="1" placeholder="Enter your message... (Enter to send, Shift+Enter for newline, ↑ for history)" spellcheck="false"></textarea>
                 <button id="actionBtn">Send</button>
             </div>
         </main>
 
         <footer>
             <span id="status">Ready</span>
+            <span id="ctxUsage"></span>
         </footer>
     </div>
 
