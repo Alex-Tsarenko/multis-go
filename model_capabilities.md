@@ -63,11 +63,12 @@
 
 **Thinking**
 
-- Наличие thinking — из `capabilities`.
-- Поддерживаемые уровни thinking и возможность включения/отключения: `/api/show` сообщает факт наличия `thinking`, но, насколько известно, не раскрывает уровни и способ отключения. Брать их из проверенной таблицы совместимости (`documented`), иначе `Unknown`. При реализации сверить с актуальной документацией Ollama.
-- Настройки thinking, если они доступны.
+- Наличие thinking — из `capabilities` (или `thinking` в `/api/show`).
+- Поддерживаемые уровни и возможность включения/отключения: актуальный `/api/show` возвращает объект `thinking` с полями `values` (булевы `[false, true]`, `[false]` или строковые уровни вроде `["low", "medium", "high"]`) и `default` → `Confirmed`, источник `provider_api`. Если объект `thinking` отсутствует (старая версия Ollama), уровни и способ отключения брать из проверенной таблицы совместимости (`documented`), иначе `Unknown`.
 
-Сохранять исходные `template`, `parameters`, `model_info` для последующего анализа и совместимости. Версию сервера (`/api/version`) и `digest` модели (`/api/tags`) извлекать обязательно — они нужны для инвалидации кеша и сопоставления с таблицами совместимости.
+Сохранять исходные `template`, `parameters`, `model_info` в `RawMetadata` (§2.8) для последующего анализа и совместимости. Версию сервера (`/api/version`) и `digest` модели (`/api/tags`) извлекать обязательно — они нужны для инвалидации кеша и сопоставления с таблицами совместимости.
+
+Примечание: `OllamaClient` в проекте уже использует native `POST /api/chat` и передаёт `options.num_ctx` per-request.
 
 Источник: [Ollama API](https://docs.ollama.com/api).
 
@@ -78,7 +79,7 @@
 - `GET /api/v1/models`.
 - `GET /api/v1/models/{author}/{slug}/endpoints` — подробная информация об endpoint-провайдерах. Вызывается по запросу для конкретной модели (Фаза 4), а не при построении списка.
 
-Расширить существующий `ListModels`, который уже получает список моделей.
+Переработать существующий `OpenRouterClient.ListModels`: сейчас при наличии `models` в `.providers` (`fallbackModels`) он делает ранний `return` без обращения к `/models`. Discovery должен запрашивать `/api/v1/models`, а список из `.providers` использовать как фильтр (белый список) и fallback при недоступности API (§7.3).
 
 **Идентификация**
 
@@ -171,7 +172,7 @@
 
 Использовать:
 
-`GET https://api.deepseek.com/models`
+`GET https://api.deepseek.com/models` (учесть, что в `DeepSeekClient` по умолчанию `baseURL = "https://api.deepseek.com/v1"` — при вызове `/models` корректно формировать URL без дублирования префикса; сейчас `DeepSeekClient.ListModels` API не вызывает и возвращает захардкоженный список).
 
 **Идентификация**
 
@@ -183,7 +184,7 @@
 
 - `context_window` — важно: у DeepSeek это **общий** размер контекста, включающий входные и выходные токены. Не трактовать его как чистый input-лимит. Поле необязательное: его отсутствие → `Unknown`.
 - `max_output_tokens` — максимально допустимое значение `max_tokens`.
-- Фактически доступный output вычисляется в момент запроса как `ModelLimits.EffectiveMaxOutput(promptTokens)` (§2.1): `min(max_output_tokens, context_window - promptTokens)`.
+- Фактически доступный output вычисляется в момент запроса как `ModelLimits.EffectiveMaxOutput(promptTokens)` (§2.1): `max(0, min(max_output_tokens, context_window - promptTokens))`.
 
 **Мультимодальность**
 
@@ -324,7 +325,7 @@
 
 Хранимые поля — только эти три. Четвёртое значение вычисляется и **не хранится**:
 
-- `EffectiveMaxOutput(promptTokens int) int` — метод `ModelLimits`: фактически доступный output с учётом уже отправленных входных токенов, `min(MaxOutputTokens, ContextWindow - promptTokens)`. Метод учитывает только известные (ненулевые) значения. `promptTokens` — оценка: у Ollama и DeepSeek нет эндпоинта подсчёта токенов, поэтому используется оценочный счётчик; у Gemini есть `countTokens`.
+- `EffectiveMaxOutput(promptTokens int) int` — метод `ModelLimits`: фактически доступный output с учётом уже отправленных входных токенов. Если `MaxInputTokens > 0` и `promptTokens >= MaxInputTokens`, возвращает `0`. Иначе берёт `MaxOutputTokens` (если `> 0`) и ограничивает сверху величиной `max(0, ContextWindow - promptTokens)` (если `ContextWindow > 0`, т.к. `ContextWindow` — общий лимит input+output; у Gemini `inputTokenLimit` пишется в `MaxInputTokens`, а не в `ContextWindow`). Метод учитывает только известные (ненулевые) значения и никогда не возвращает отрицательное число. `promptTokens` — оценка: у Ollama и DeepSeek нет эндпоинта подсчёта токенов, поэтому используется оценочный счётчик; у Gemini есть `countTokens`.
 
 ### **2.2. Основные характеристики**
 
@@ -345,9 +346,8 @@
 
 ### **2.3. Thinking**
 
-Предусмотреть отдельное описание:
+Факт поддержки thinking хранится в `Capabilities["thinking"]` (§2.8). В `ThinkingCapabilities` описывать только детали:
 
-- Поддержка thinking.
 - Возможность отключения. Признак `Mandatory` (отключить нельзя) хранится явно — у OpenRouter он приходит в `reasoning.mandatory`.
 - Уровни — **строки, набор определяется провайдером**, жёсткий enum не вводить. Примеры: DeepSeek — `low`/`high`/`max`; OpenRouter — `high`/`medium`/`low`/`minimal`; Gemini — значения `thinkingLevel`.
 - Числовой бюджет (Gemini `thinkingBudget`): минимум, максимум, значение по умолчанию и специальные значения («выключено», «динамический»), если они есть. Уровни и бюджет — разные механизмы, хранятся раздельно.
@@ -361,9 +361,8 @@
 
 ### **2.4. Tools / Function Calling**
 
-Предусмотреть:
+Факт поддержки Function Calling хранится в `Capabilities["tools"]` (§2.8). В `ToolCapabilities` предусмотреть детали:
 
-- Поддержку Function Calling.
 - Поддержку нескольких инструментов.
 - Автоматический выбор инструмента.
 - Принудительный выбор инструмента.
@@ -449,17 +448,25 @@
 `ModelInfo` — корневая структура, объединяющая всё описанное выше. Её возвращают `GetModelInfo`, REST-эндпоинт и `MultiProviderClient` — единый формат, без разных представлений в разных слоях:
 
 ```go
+type ModelCapabilities map[string]CapabilityInfo
+type ModelParameters map[string]ParamSpec
+
 type ModelInfo struct {
     // Идентификация экземпляра
-    Provider   string // "ollama" | "openrouter" | "deepseek" | "gemini"
-    InstanceID string // (provider, base_url) — см. §7.3
-    ModelID    string // ID модели у провайдера (нормализованный)
-    BaseURL    string
-    Protocol   string // "openai_chat" | "ollama" | "gemini_generate" | ...
+    Provider    string // "ollama" | "openrouter" | "deepseek" | "gemini"
+    InstanceID  string // (provider, base_url) — см. §7.3
+    ModelID     string // ID модели у провайдера (нормализованный)
+    BaseModelID string // базовая модель (Gemini baseModelId и т.п.)
+    BaseURL     string
+    Protocol    string // "openai_chat" | "ollama" | "gemini_generate" | ...
 
-    // Описание
-    Name, Description                   string
-    Family, ParameterSize, Quantization string
+    // Описание и жизненный цикл
+    Name, Description                         string
+    Family, Architecture, ParameterSize, Quantization string
+    Version                                   string
+    KnowledgeCutoff                           string
+    ExpirationDate                            string
+    Deprecated                                bool
 
     // Лимиты (§2.1): три хранимых поля + метод EffectiveMaxOutput
     Limits ModelLimits
@@ -467,7 +474,8 @@ type ModelInfo struct {
     // Возможности (§2.2–§2.5, §3).
     // Capabilities — ЕДИНСТВЕННЫЙ источник истины для флагов
     // ("completion", "tools", "thinking", "vision", "structured_outputs", ...).
-    Capabilities map[string]CapabilityInfo
+    // Источник конкретной записи (provider_api/documented/config) хранится внутри CapabilityInfo.
+    Capabilities ModelCapabilities
 
     // Детали. Читаются только если соответствующий флаг в Capabilities == Supported.
     // Флаги поддержки в них не дублируются.
@@ -476,7 +484,7 @@ type ModelInfo struct {
     Modalities ModalityCapabilities
 
     // Параметры генерации (§2.6)
-    Params map[string]ParamSpec
+    Params ModelParameters
 
     // Протоколы (§4)
     Protocols map[string]ProtocolCapabilities
@@ -484,8 +492,10 @@ type ModelInfo struct {
     // Стоимость (§2.7). Нулевое значение: Status == PriceUnknown.
     Pricing ModelPricing
 
-    // Метаданные и свежесть (§6)
-    Source               string    // "provider_api" | "documented" | "config" | "runtime"
+    // Сырые/неизвестные дополнительные метаданные (§1.1, §8)
+    RawMetadata map[string]any
+
+    // Свежесть (§6)
     FetchedAt            time.Time // когда получено из API
     LastSuccessfulUpdate time.Time
     ProviderVersion      string    // версия сервера/API, если доступна
@@ -556,7 +566,7 @@ type CapabilityInfo struct {
 
 | Провайдер | Правило |
 | --------- | ------- |
-| Ollama | Поле `capabilities` отсутствует (старая версия) → `Unknown`. Возможность в списке → `Supported+Confirmed`; список есть, возможности в нём нет → `Unsupported+Confirmed`. |
+| Ollama | Поле `capabilities` отсутствует (старая версия) → `Unknown`. Возможность в списке → `Supported+Confirmed`; список есть, возможности в нём нет → `Unsupported+Confirmed`. Объект `thinking` в `/api/show`: `values` только `[false]` → `Unsupported+Confirmed`; `[false, true]` или массив уровней → `Supported+Confirmed`; объект `thinking` отсутствует → определять по `capabilities`/`documented`/`Unknown`. |
 | OpenRouter, параметры | Параметр есть в `supported_parameters` → `Supported+Confirmed`. Список непустой, параметра в нём нет → `Unsupported+Confirmed`. Список отсутствует или пуст → `Unknown`. |
 | OpenRouter, reasoning | Объект `reasoning` есть → `Supported+Confirmed`. Объекта нет у обычной модели, при этом `supported_parameters` непустой и не содержит `reasoning`/`include_reasoning` → `Unsupported+Confirmed`. Объекта нет у роутера (`openrouter/auto`, `openrouter/free`) → `Unknown`. |
 | DeepSeek | Необязательные поля (`context_window`, `max_output_tokens` и др.) отсутствуют → `Unknown`. Если `input_modalities` присутствует, отсутствие в нём `image` → `Unsupported+Confirmed`. Возможности, которых нет в `/models`, берутся из `documented`. |
@@ -597,7 +607,7 @@ type CapabilityInfo struct {
 
 **Важно:** capabilities модели и capabilities протокола должны храниться раздельно.
 
-Для Ollama профили Native и OpenAI-compatible различаются возможностями (например, способ задания `num_ctx`). Какой из них использует проект для чата — открытый вопрос (§12), который нужно закрыть до Фазы 3.
+Для Ollama профили Native и OpenAI-compatible различаются возможностями (например, способ задания `num_ctx`). Текущий `OllamaClient` использует native `POST /api/chat` и уже передаёт `options.num_ctx` в запросе.
 
 ## **5. Использование возможностей при формировании запросов**
 
@@ -626,7 +636,7 @@ type CapabilityInfo struct {
 
 - Получение списка моделей при подключении провайдера.
 - Получение подробных характеристик моделей.
-- Кеширование capabilities. Минимальный in-memory кеш с TTL нужен уже в Фазе 1, иначе `/api/models/info` будет вызывать `/api/show` для каждой модели на каждый запрос. Ключ: `InstanceID` + `ModelID`, для Ollama дополнительно `ModelDigest` и версия сервера. Персистентный кеш — Фаза 3.
+- Кеширование capabilities. Минимальный in-memory кеш с TTL нужен уже в Фазе 1, иначе `/models/info` будет вызывать `/api/show` для каждой модели на каждый запрос. Ключ: `InstanceID` + `ModelID`, для Ollama дополнительно `ModelDigest` и версия сервера. Персистентный кеш — Фаза 3.
 - Обновление информации при повторном подключении.
 - Обнаружение новых моделей.
 - Обнаружение удалённых моделей.
@@ -646,24 +656,24 @@ type CapabilityInfo struct {
 По правилам проекта `Multis.Agent.Runtime` не зависит от `Multis.Agent.Providers`. Поэтому:
 
 - Общие структуры (`ModelInfo`, `ModelCapabilities`, `ModelLimits`, `ModelParameters`, `ParamSpec`, `ThinkingCapabilities`, `ToolCapabilities`, `ModalityCapabilities`, `ProtocolCapabilities`, `ModelPricing`, `CapabilityInfo`, `Support`, `Confidence`) размещаются в `models/` — это общий слой данных без зависимостей.
-- Интерфейс `CapabilitiesProvider` (метод `GetModelInfo(ctx, model)`) определяется **строго в `runtime/`** — именно Runtime его потребляет. В `models/` — только структуры данных, без интерфейсов.
+- Интерфейс `CapabilitiesProvider` (метод `GetModelInfo(ctx, model)` и, для каталога UI/API без N+1 запросов, `ListModelInfos(ctx)`) определяется **строго в `runtime/`** — именно Runtime его потребляет (по аналогии с тем, как `providers/client.go` зеркалит `AIClient` и опциональные интерфейсы вроде `ModelLister`). В `models/` — только структуры данных, без интерфейсов.
 - Реализации адаптеров — в `providers/` (`ollama.go`, `openrouter.go`, `deepseek.go`, `gemini.go`), каждый реализует интерфейс.
-- `MultiProviderClient` маршрутизирует `GetModelInfo` через существующий `modelToClient` — так же, как `WithModel` маршрутизирует `StreamLLMResponse`.
-- Runtime при формировании запросов обращается к capabilities только через интерфейс, переданный в конструктор `Agent`, — без прямых импортов `providers`.
+- `MultiProviderClient` маршрутизирует `GetModelInfo` через `modelToClient` и агрегирует `ListModelInfos` по всем зарегистрированным клиентам.
+- Runtime при формировании запросов обращается к capabilities только через интерфейс, переданный в `Agent`, — без прямых импортов `providers`. Важно: сейчас `Agent` (`runtime/agent.go`) не хранит имя текущей модели (в `app/handlers.go` вызывается `WithModel`, а `MultiProviderClient.WithModel` возвращает клиент конкретного провайдера), поэтому до Фазы 3 нужно либо передавать `model` в `Agent` (или `Run`), либо предусмотреть метод получения `ModelInfo` для привязанной к клиенту модели без аргумента `model`.
 
 ### **7.2. API и UI контракт**
 
-- REST-эндпоинт `GET /api/models/info` (или расширение существующего списка моделей) возвращает `ModelInfo` для всех настроенных моделей. Схемы запросов/ответов добавляются в `typespec.tsp`, описание — в `specs.md`.
-- UI: в селекте модели отображаются бейджи/тултипы — контекстное окно, thinking, tools, источник и достоверность (`Support`/`Confidence` из §3).
+- REST-эндпоинт `GET /models/info` (в стиле существующих `/models`, `/models/unload` в `app/server.go`, без префикса `/api`) возвращает `ModelInfo` для всех настроенных моделей. Схемы запросов/ответов добавляются в `typespec.tsp`, описание — в `specs.md`.
+- UI (`cmd/ui/*`): в селекте модели отображаются бейджи/тултипы — контекстное окно, thinking, tools, источник и достоверность (`Support`/`Confidence` из §3).
 - SSE-событие для capabilities не требуется — это данные конфигурации, а не поток.
 
 ### **7.3. Слияние с `.providers`**
 
 Конфиг `.providers` и API-discovery имеют разные роли:
 
-- `models` в `.providers` — белый список: фильтрует, какие модели показывать, но не переопределяет их характеристики.
-- `base_url`, `api_key` — параметры подключения, не capabilities. Уникальная пара `(provider, base_url)` формирует `InstanceID` в `ModelInfo` — одна модель через два endpoint'а это два разных экземпляра. Ключ API в идентификатор не входит (это секрет). Случай «один `base_url`, разные ключи» — открытый вопрос (§12).
-- `num_ctx` — **явный override** контекстного окна. Имеет приоритет над `context_length` из discovery при формировании Ollama-запросов, но capabilities используются для валидации (предупреждение, если `num_ctx` превышает максимум модели) и отображения. Применимость override зависит от выбранного протокола Ollama (§4, §12).
+- `models` в `.providers` — белый список: фильтрует, какие модели показывать, но не переопределяет их характеристики (при этом discovery всё равно обращается к API провайдера, а список из `.providers` служит фильтром и fallback при ошибке API).
+- `base_url`, `api_key` — параметры подключения, не capabilities. Уникальная пара `(provider, base_url)` формирует `InstanceID` в `ModelInfo` — одна модель через два endpoint'а это два разных экземпляра. Ключ API в идентификатор не входит (это секрет). Ограничение текущей кодовой базы: `ProvidersConfig.Providers`, `MultiProviderClient.clients`/`modelToClient`, дедупликация в `ListModels` и `CreateSessionRequest.Model` сейчас адресуют модели только строкой `ModelID` и одним именем провайдера; поддержка нескольких экземпляров одной модели требует расширения адресации (см. §12).
+- `num_ctx` — **явный override** контекстного окна. Имеет приоритет над `context_length` из discovery при формировании native Ollama-запросов (`options.num_ctx`), а capabilities используются для валидации (предупреждение, если `num_ctx` превышает максимум модели) и отображения.
 - Модель из `.providers`, отсутствующая в каталоге API провайдера, не отсекается: её capabilities помечаются `Unknown`/`Unverified`, UI показывает их без бейджей.
 - Кастомный `base_url` (прокси, локальный endpoint) может не поддерживать discovery-endpoint — в этом случае capabilities = `Unknown`, без ошибок.
 
@@ -671,7 +681,7 @@ type CapabilityInfo struct {
 
 Полный объём документа — это целевая архитектура, а не один инкремент. Фазы:
 
-- **Фаза 1 (MVP):** общие структуры + достоверность; `GetModelInfo` для Ollama и OpenRouter; минимальный in-memory кеш (§6); цены OpenRouter из `/models` (приходят бесплатно); эндпоинт `/api/models/info`; бейджи в UI (context, thinking, tools). Только эти два провайдера — чёткая граница MVP.
+- **Фаза 1 (MVP):** общие структуры + достоверность; `GetModelInfo` / `ListModelInfos` для Ollama и OpenRouter; минимальный in-memory кеш (§6); цены OpenRouter из `/models` (приходят бесплатно); эндпоинт `GET /models/info`; бейджи в UI (context, thinking, tools). Только эти два провайдера — чёткая граница MVP.
 - **Фаза 2:** DeepSeek (включая `effort.supported_levels` и документированные цены с peak/off-peak), Gemini (включая пагинацию и различие `thinkingBudget`/`thinkingLevel`).
 - **Фаза 3:** использование capabilities при формировании запросов (клампинг параметров, отключение неподдерживаемых), персистентный кеш, обновление метаданных.
 - **Фаза 4:** protocol profiles (§4), OpenRouter endpoints-роутинг и тарифы endpoint-провайдеров, расчёт стоимости, runtime validation, полная тест-матрица.
@@ -685,9 +695,9 @@ type CapabilityInfo struct {
 Размещаются в `models/` (§7.1), включая определённые в §2–§3:
 
 - `ModelInfo` — единое представление модели (§2.8): идентификация экземпляра, лимиты, capabilities, параметры, протоколы, pricing, метаданные свежести.
-- `ModelCapabilities` — карта `map[string]CapabilityInfo`, единственный источник истины о поддержке возможностей.
+- `ModelCapabilities` — `map[string]CapabilityInfo`, единственный источник истины о поддержке возможностей.
 - `ModelLimits` — поля `ContextWindow`, `MaxInputTokens`, `MaxOutputTokens` и метод `EffectiveMaxOutput(promptTokens)` (§2.1).
-- `ModelParameters` / `ParamSpec` — поддерживаемые параметры генерации (§2.6), включая статус `deprecated`.
+- `ModelParameters` (`map[string]ParamSpec`) / `ParamSpec` — поддерживаемые параметры генерации (§2.6), включая статус `deprecated`.
 - `ThinkingCapabilities` — детали thinking (§2.3): уровни как строки, числовой бюджет, `Mandatory`.
 - `ToolCapabilities` — детали Function Calling (§2.4).
 - `ModalityCapabilities` — мультимодальность (§2.5).
@@ -744,7 +754,7 @@ type CapabilityInfo struct {
 - Слияние источников и конфликты (§3.4).
 - Слияние с `.providers` (§7.3): белый список, `num_ctx`, модель вне каталога, кастомный `base_url`.
 - Роутинг `GetModelInfo` в `MultiProviderClient`.
-- REST-эндпоинт `/api/models/info`.
+- REST-эндпоинт `GET /models/info`.
 - Инвалидация кеша при смене версии сервера и `digest`.
 
 Дополнительно проверить реальные запросы к каждому провайдеру. Такие тесты выносятся за build-tag или env-флаг и не запускаются в обычном прогоне без ключей.
@@ -757,8 +767,8 @@ type CapabilityInfo struct {
 
 - Структуры `ModelInfo`, `CapabilityInfo` и перечисления `Support`/`Confidence` реализованы в `models/`; интерфейс `CapabilitiesProvider` — в `runtime/`.
 - Ollama и OpenRouter возвращают `ModelInfo` через `GetModelInfo`; `MultiProviderClient` маршрутизирует вызовы.
-- Работает минимальный in-memory кеш; повторный запрос `/api/models/info` не вызывает `/api/show` заново.
-- `GET /api/models/info` описан в `typespec.tsp` и `specs.md`, отдаёт capabilities настроенных моделей.
+- Работает минимальный in-memory кеш; повторный запрос `GET /models/info` не вызывает `/api/show` заново.
+- `GET /models/info` описан в `typespec.tsp` и `specs.md`, отдаёт capabilities настроенных моделей.
 - UI отображает бейджи capabilities в селекте модели.
 - Модели из `.providers` без данных в API помечаются `Unknown` и не ломают UI.
 - Неизвестные возможности не трактуются как неподдерживаемые.
@@ -791,5 +801,4 @@ type CapabilityInfo struct {
 
 ## **12. Открытые вопросы**
 
-1. **Протокол чата для Ollama.** Использует ли проект native `/api/chat` или OpenAI-compatible endpoint? От этого зависит, можно ли применять `num_ctx` как per-request override (§7.3): в native API он задаётся в параметрах запроса, в OpenAI-compatible режиме, насколько известно, нет. Проверить по документации Ollama и закрыть до Фазы 3.
-2. **Один `base_url`, разные ключи.** Для OpenRouter и подобных сервисов набор доступных моделей может зависеть от аккаунта. Нужно решить, различать ли такие подключения (например, явным именем подключения в `.providers`) или считать их одним экземпляром.
+1. **Адресация экземпляров при одинаковом `ModelID` и разных ключах / `base_url`.** Для OpenRouter и подобных сервисов набор доступных моделей зависит от ключа, а одна модель может быть доступна через разные `base_url` или провайдеры. Сейчас `.providers`, `MultiProviderClient.modelToClient` и `CreateSessionRequest.Model` используют только голый `ModelID`. Нужно решить до поддержки нескольких инстансов (§7.3), вводить ли явное имя подключения в `.providers` и составной идентификатор в API/UI.
