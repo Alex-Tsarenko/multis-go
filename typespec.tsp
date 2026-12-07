@@ -19,6 +19,18 @@ namespace MultisAgent {
     error: "error",
   }
 
+  /** Тип сессии задаётся при создании и не меняется (two_sessions.md). */
+  enum SessionType {
+    /** С контекстом: агентная сессия (ReAct-цикл с инструментами). Ollama: /api/chat. */
+    contextual: "contextual",
+    /** Без контекста. Ollama: /api/generate. */
+    oneshot: "oneshot",
+    /** Без контекста, структурированные решения. Ollama: /v1/systemone. */
+    decision: "decision",
+    /** Векторные представления текста. Ollama: /api/embed. */
+    embedding: "embedding",
+  }
+
   enum FinishReason {
     stop: "stop",
     max_steps: "max_steps",
@@ -59,11 +71,48 @@ namespace MultisAgent {
     time: utcDateTime;
   }
 
+  /**
+   * Параметры генерации. Передаются в запросе и сохраняются в сессии до следующего изменения;
+   * `null` удаляет параметр из сессии. Значений по умолчанию у сервера нет: параметр,
+   * не заданный в сессии, провайдеру не передаётся.
+   * Для Ollama-сессии `decision` не принимаются (400).
+   */
+  model GenerationParams {
+    temperature?: float64 | null;
+    top_k?: int32 | null;
+    top_p?: float64 | null;
+    /** Ollama: `num_predict`. */
+    max_tokens?: int32 | null;
+    stop?: string[] | null;
+    seed?: int32 | null;
+    /** `"json"` или JSON-схема. Обязателен для `decision` у не-Ollama провайдеров. */
+    format?: "json" | Record<unknown> | null;
+    /** `true`/`false` или уровень (`"low"`, `"medium"`, `"high"`) — по ThinkingCapabilities модели. */
+    think?: boolean | string | null;
+    logprobs?: boolean | null;
+    top_logprobs?: int32 | null;
+  }
+
+  /** Параметры эмбеддинга; сохраняются в сессии так же, как GenerationParams. */
+  model EmbeddingParams {
+    dimensions?: int32 | null;
+    truncate?: boolean | null;
+  }
+
   model Session {
     id: string;
+    type: SessionType;
+    /** `provider/model`. */
     model: string;
-    max_steps: int32;
-    workspace: string;
+    /** Только для Ollama. */
+    num_ctx?: int32;
+    /** Текущие сохранённые параметры. */
+    params?: GenerationParams | EmbeddingParams;
+    /** Только для `contextual`. */
+    max_steps?: int32;
+    /** Только для `contextual`. */
+    workspace?: string;
+    /** Только для `contextual`. */
     security_mode?: SecurityMode;
     status: SessionStatus;
     messages?: SessionMessage[];
@@ -71,16 +120,118 @@ namespace MultisAgent {
   }
 
   model CreateSessionRequest {
+    type: SessionType;
+    /** `provider/model`, обязателен; модели по умолчанию нет. */
     model: string;
+    /**
+     * Только для Ollama, после создания не меняется. `contextual` — обязателен;
+     * `oneshot`, `embedding` — необязателен; `decision` — не принимается.
+     * Больше `context_length` модели — 400.
+     */
+    @minValue(1)
+    num_ctx?: int32;
+    /** Только для `contextual`. */
     @minValue(1)
     max_steps?: int32 = 50;
-    workspace: string;
+    /** Только для `contextual`, обязателен для него. */
+    workspace?: string;
+    /** Только для `contextual`. */
     security_mode?: SecurityMode = SecurityMode.default;
   }
 
+  /** Сообщение в сессию `contextual` или `oneshot`. Ответ — через SSE. */
   model SendMessageRequest {
+    ...GenerationParams;
     content: string;
+    /** Base64; требует capability `vision`. Не сохраняется в сессии. */
+    images?: string[];
   }
+
+  #region Decision
+
+  enum DecisionQuestionType {
+    choice: "choice",
+    noul: "noul",
+    score: "score",
+  }
+
+  model NoulCriteria {
+    `false`?: string;
+    `true`?: string;
+  }
+
+  model DecisionQuestion {
+    type: DecisionQuestionType;
+    /** Строка или JSON-значение. */
+    instructions: unknown;
+    /** choice — ключ → описание (или null); score — 2–10 строк по возрастанию; noul — необязателен. */
+    criteria?: Record<string | null> | string[] | NoulCriteria;
+  }
+
+  /** Ollama: тело `/v1/systemone`. Параметры генерации не принимаются. */
+  model SystemOneDecisionRequest {
+    /** Непустая строка или JSON. */
+    state: unknown;
+    /** Именованные вопросы, 1–64. */
+    questions: Record<DecisionQuestion>;
+    /** Base64; только vision decision-модель (Clef), Ollama ≥ v0.35.1. */
+    images?: string[];
+  }
+
+  /** Не-Ollama провайдеры: как oneshot, `format` обязателен (в запросе или в сессии). */
+  model TextDecisionRequest {
+    ...GenerationParams;
+    content: string;
+    images?: string[];
+  }
+
+  model DecisionAnswer {
+    type: DecisionQuestionType;
+    /** choice: выбранный ключ. */
+    choice?: string;
+    /** noul: вероятность `true`, 0–1. */
+    noul?: float64;
+    /** score: взвешенное среднее индексов. */
+    score?: float64;
+    legend?: Record<string>;
+    probabilities?: Record<float64>;
+    confidence?: float64;
+  }
+
+  model DecisionUsage {
+    input_tokens: int32;
+    output_tokens: int32;
+  }
+
+  model SystemOneDecisionResponse {
+    model: string;
+    answers: Record<DecisionAnswer>;
+    usage: DecisionUsage;
+  }
+
+  model TextDecisionResponse {
+    /** JSON по схеме из `format`. */
+    content: string;
+    logprobs?: unknown[];
+    usage: UsageData;
+  }
+
+  #endregion
+
+  #region Embedding
+
+  model EmbeddingRequest {
+    ...EmbeddingParams;
+    input: string | string[];
+  }
+
+  model EmbeddingResponse {
+    /** По одному вектору на элемент `input`, в том же порядке. */
+    embeddings: float64[][];
+    usage: { prompt_tokens: int32 };
+  }
+
+  #endregion
 
   model ErrorResponse {
     error: string;
@@ -143,11 +294,18 @@ namespace MultisAgent {
 
   @route("/session")
   @post
+  /**
+   * 400 — модель не подходит типу сессии, недопустимый `num_ctx`, `decision` для DeepSeek.
+   * 409 — Ollama: сессия этого типа уже открыта или модель занята другой сессией.
+   */
   op createSession(@body body: CreateSessionRequest): {
     @statusCode statusCode: 201;
     @body session: Session;
   } | {
     @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 409;
     @body error: ErrorResponse;
   };
 
@@ -161,6 +319,7 @@ namespace MultisAgent {
     @body error: ErrorResponse;
   };
 
+  /** Закрывает сессию; для Ollama отправляет `keep_alive: 0`. */
   @route("/session/{id}")
   @delete
   op deleteSession(@path id: string): {
@@ -172,6 +331,7 @@ namespace MultisAgent {
 
   @route("/session/{id}/message")
   @post
+  /** Только `contextual` и `oneshot`; ответ — через `/session/{id}/stream`. 409 — предыдущий запрос ещё выполняется. */
   op sendMessage(@path id: string, @body body: SendMessageRequest): {
     @statusCode statusCode: 200;
     @body status: { status: "accepted" };
@@ -180,6 +340,49 @@ namespace MultisAgent {
     @body error: ErrorResponse;
   } | {
     @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 409;
+    @body error: ErrorResponse;
+  };
+
+  /**
+   * Только `decision`, без потока. Ollama — SystemOne-запрос и ответ,
+   * остальные провайдеры — Text-запрос и ответ; чужой формат — 400.
+   */
+  @route("/session/{id}/decision")
+  @post
+  op decide(
+    @path id: string,
+    @body body: SystemOneDecisionRequest | TextDecisionRequest,
+  ): {
+    @statusCode statusCode: 200;
+    @body response: SystemOneDecisionResponse | TextDecisionResponse;
+  } | {
+    @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 409;
+    @body error: ErrorResponse;
+  };
+
+  /** Только `embedding`, без потока. */
+  @route("/session/{id}/embedding")
+  @post
+  op embed(@path id: string, @body body: EmbeddingRequest): {
+    @statusCode statusCode: 200;
+    @body response: EmbeddingResponse;
+  } | {
+    @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 409;
     @body error: ErrorResponse;
   };
 

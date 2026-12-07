@@ -23,7 +23,7 @@
 - Количество параметров.
 - Тип квантизации.
 - Архитектура.
-- Размерность embedding — не обязательна: агент embeddings не использует. Достаточно сохранить исходный `model_info`.
+- Размерность embedding (`<architecture>.embedding_length` из `model_info`) — нужна для `embedding`-сессий (`two_sessions.md`): проверка параметра `dimensions` и отображение.
 
 **Возможности**
 
@@ -31,7 +31,8 @@
 - `tools`.
 - `thinking`.
 - `vision`.
-- `embedding` — нужен, чтобы исключать embedding-модели из выбора чат-модели.
+- `embedding` — нужен для выбора модели `embedding`-сессии и для исключения embedding-моделей из выбора модели генеративных сессий.
+- decision (модели, обученные для System One: `nimble`, `clef` и др.) — нужен для выбора модели `decision`-сессии: `/v1/systemone` принимает только такие модели. Определять по `capabilities`, если Ollama возвращает соответствующее значение, иначе по проверенной таблице (`documented`).
 - Другие значения из `capabilities`, если они появятся.
 
 Важно: поле `capabilities` возвращается только свежими версиями Ollama. Правила достоверности для Ollama:
@@ -70,7 +71,9 @@
 
 Примечание: `OllamaClient` в проекте уже использует native `POST /api/chat` и передаёт `options.num_ctx` per-request.
 
-Источник: [Ollama API](https://docs.ollama.com/api).
+Типы сессий (`two_sessions.md`) используют разные endpoint'ы Ollama: `contextual` — `/api/chat`, `oneshot` — `/api/generate`, `decision` — `/v1/systemone`, `embedding` — `/api/embed`. `/v1/systemone` требует Ollama ≥ v0.35.0 (изображения для Clef — ≥ v0.35.1): версию из `/api/version` проверять при создании `decision`-сессии.
+
+Источник: [Ollama API](https://docs.ollama.com/api), [System One API](https://docs.ollama.com/api/systemone).
 
 ### **1.2. OpenRouter**
 
@@ -228,7 +231,9 @@
 
 Важно: не все эти функции представлены отдельными полями в `/models`. Для них использовать официальные таблицы совместимости и спецификации соответствующих API, а не выдавать неподтверждённые значения за результаты discovery.
 
-**Вне scope:** FIM, Chat Prefix Completion и Embeddings — агент их не использует.
+**Вне scope:** FIM и Chat Prefix Completion — агент их не использует.
+
+**Embeddings:** у DeepSeek нет embedding API, поэтому capability `embedding` — `Unsupported`, а создание `embedding`-сессии для DeepSeek отклоняется (`two_sessions.md`).
 
 Источник: [DeepSeek Models API](https://api-docs.deepseek.com/api/list-models/).
 
@@ -340,6 +345,7 @@
 | Audio             | Входное и выходное аудио      |
 | Video             | Обработка видео               |
 | Embeddings        | Создание embeddings           |
+| Decision          | Ответы на вопросы `choice`/`noul`/`score` (Ollama `/v1/systemone`) |
 | Structured Output | Генерация по JSON Schema      |
 | JSON Mode         | Генерация JSON                |
 | Streaming         | Потоковая генерация           |
@@ -579,7 +585,7 @@ type CapabilityInfo struct {
 1. Приоритет источников: `provider_api` > `documented` > `config`. Внутри одного источника выше `Confirmed`, затем `Inferred`, затем `Unverified`.
 2. `runtime` не перезаписывает остальные источники. Расхождение между заявленным и фактическим поведением фиксируется отдельно и показывается как предупреждение.
 3. Автоматически `Support` меняется только на `Unknown` и только после повторяемого воспроизведения расхождения (порог настраивается). Одна ошибка ничего не меняет (§9). В `Unsupported+Confirmed` значение может перейти только из `provider_api` или `documented`.
-4. `config` (`.providers`) не переопределяет capabilities, кроме явно описанных override'ов (`num_ctx`, §7.3).
+4. `config` (`.providers`) не переопределяет capabilities (§7.3).
 
 ## **4. Привязка возможностей к API-протоколам**
 
@@ -590,8 +596,10 @@ type CapabilityInfo struct {
 - OpenAI Chat Completions.
 - OpenAI Responses API.
 - Anthropic Messages API.
-- Native Ollama API.
+- Native Ollama API (`/api/chat`, `/api/generate`, `/api/embed`).
+- Ollama System One API (`/v1/systemone`): без потока, без параметров генерации и `num_ctx`.
 - Gemini GenerateContent API.
+- Embedding API провайдеров (Gemini `embedContent`, OpenAI-совместимый `/embeddings` — где поддерживается).
 - Gemini Interactions API.
 
 Для каждого профиля хранить:
@@ -627,6 +635,7 @@ type CapabilityInfo struct {
 10. Проверку параметров генерации.
 11. Выбор подходящего API-протокола.
 12. Исключение неподдерживаемых параметров из запросов.
+13. Проверку соответствия модели типу сессии при её создании (`two_sessions.md`): `embedding` — capability `embedding`, `decision` в Ollama — decision-модель, `contextual`/`oneshot` — `completion`.
 
 Блокирующее поведение (отказ, исключение параметра) допустимо только при `Unsupported+Confirmed`. При `Unsupported+Inferred`, `Unknown` и `Unverified` — предупреждение и безопасная обработка: не делать автоматический вывод об отсутствии возможности и возвращать понятную ошибку только при реальной несовместимости.
 
@@ -673,7 +682,7 @@ type CapabilityInfo struct {
 
 - `models` в `.providers` — белый список: фильтрует, какие модели показывать, но не переопределяет их характеристики (при этом discovery всё равно обращается к API провайдера, а список из `.providers` служит фильтром и fallback при ошибке API).
 - `base_url`, `api_key` — параметры подключения, не capabilities. Уникальная пара `(provider, base_url)` формирует `InstanceID` в `ModelInfo` — одна модель через два endpoint'а это два разных экземпляра. Ключ API в идентификатор не входит (это секрет). Ограничение текущей кодовой базы: `ProvidersConfig.Providers`, `MultiProviderClient.clients`/`modelToClient`, дедупликация в `ListModels` и `CreateSessionRequest.Model` сейчас адресуют модели только строкой `ModelID` и одним именем провайдера; поддержка нескольких экземпляров одной модели требует расширения адресации (см. §12).
-- `num_ctx` — **явный override** контекстного окна. Имеет приоритет над `context_length` из discovery при формировании native Ollama-запросов (`options.num_ctx`), а capabilities используются для валидации (предупреждение, если `num_ctx` превышает максимум модели) и отображения.
+- `num_ctx` в `.providers` не задаётся: он передаётся в запросе создания сессии (`two_sessions.md`) и уходит в native Ollama-запросы как `options.num_ctx`. Capabilities (`context_length` из discovery) используются для валидации (предупреждение, если `num_ctx` превышает максимум модели) и отображения.
 - Модель из `.providers`, отсутствующая в каталоге API провайдера, не отсекается: её capabilities помечаются `Unknown`/`Unverified`, UI показывает их без бейджей.
 - Кастомный `base_url` (прокси, локальный endpoint) может не поддерживать discovery-endpoint — в этом случае capabilities = `Unknown`, без ошибок.
 
@@ -752,7 +761,7 @@ type CapabilityInfo struct {
 Общие тесты:
 
 - Слияние источников и конфликты (§3.4).
-- Слияние с `.providers` (§7.3): белый список, `num_ctx`, модель вне каталога, кастомный `base_url`.
+- Слияние с `.providers` (§7.3): белый список, модель вне каталога, кастомный `base_url`.
 - Роутинг `GetModelInfo` в `MultiProviderClient`.
 - REST-эндпоинт `GET /models/info`.
 - Инвалидация кеша при смене версии сервера и `digest`.

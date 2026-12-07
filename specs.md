@@ -10,8 +10,8 @@
 
 ├── models/
 │   ├── server_events.go # Server события (ServerEvent, ReasoningData, MessageData, ToolCallData, etc.)
-│   ├── session.go     # Сессии (Session, SessionStatus)
-│   └── request.go     # API запросы/ответы (CreateSessionRequest, SendMessageRequest, ErrorResponse)
+│   ├── session.go     # Сессии (Session, SessionType, SessionStatus)
+│   └── request.go     # API запросы/ответы (CreateSessionRequest, SendMessageRequest, decision/embedding, ErrorResponse)
 ├── runtime/
 │   ├── agent.go       # ReAct-цикл агента
 │   └── context.go     # Управление контекстом и историей
@@ -50,7 +50,7 @@
 - Защита от опасных/интерактивных команд в `CommandExecutor` (запрет `vim`, `less`, интерактивных шеллов).
 
 ### 2.3. Поддержка Reasoning-моделей и протокол SSE
-Потоковая передача данных клиенту реализуется через `http.Flusher` с поддержкой отмены через `r.Context().Done()`. Слой провайдеров (`Multis.Agent.Providers`) принимает идентификатор модели из конфигурации и не зависит от конкретной версии.
+Потоковая передача данных клиенту реализуется через `http.Flusher` с поддержкой отмены через `r.Context().Done()`. Слой провайдеров (`Multis.Agent.Providers`) принимает идентификатор модели (`provider/model`) из запроса создания сессии и не зависит от конкретной версии.
 
 Формат событий (`text/event-stream`):
 - `event: reasoning` — чанки цепочки рассуждений (`reasoning_content`) для моделей с механизмом рассуждений (например, `deepseek-reasoner`). Для стандартных быстрых моделей (например, `deepseek-chat`) событие пропускается: `{"content": "..."}`.
@@ -65,6 +65,14 @@
 - Ограничение размера вывода инструментов (усечение/truncation вывода терминала и длинных файлов) перед добавлением в историю сообщений для предотвращения переполнения контекстного окна.
 - **Детектор зацикливания (LoopDetector):** отслеживание повторных идентичных вызовов инструментов с одинаковыми аргументами. При превышении порога повторений цикл прерывается с `finish_reason: "loop_detected"`.
 - Лимит шагов в цикле ReAct (`max_steps`, по умолчанию 50) как верхний предохранитель.
+
+### 2.5. Типы сессий
+Подробная постановка — `two_sessions.md`, API — `typespec.tsp`.
+- Одновременно работает несколько сессий; у каждой свои провайдер, модель и параметры. Тип (`contextual`, `oneshot`, `decision`, `embedding`), модель и `num_ctx` задаются при создании и не меняются; модели по умолчанию нет.
+- `contextual` — агентная сессия (ReAct-цикл, §2.3–2.4), `POST /session/{id}/message` + SSE. `oneshot` — тот же endpoint без истории. `decision` — `POST /session/{id}/decision`, `embedding` — `POST /session/{id}/embedding`; оба без потока.
+- Параметры из запроса сохраняются в сессии, `null` удаляет параметр; значений по умолчанию у сервера нет. Поддержка полей проверяется по capabilities модели (`model_capabilities.md`).
+- Запросы в одну сессию выполняются по очереди, параллельный запрос — `409`.
+- Ollama: не более одной сессии каждого типа на весь сервер, модели разные; модель держится в памяти `keep_alive: -1` и выгружается (`keep_alive: 0`) при закрытии сессии и остановке сервера. Сессии не переживают перезапуск.
 
 ## 3. Стратегия тестирования
 
