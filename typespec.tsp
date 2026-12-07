@@ -19,7 +19,7 @@ namespace MultisAgent {
     error: "error",
   }
 
-  /** Тип сессии задаётся при создании и не меняется (two_sessions.md). */
+  /** Вид сессии; задаётся в типе сессии (`SessionProfile`) и не меняется (two_sessions.md). */
   enum SessionType {
     /** С контекстом: агентная сессия (ReAct-цикл с инструментами). Ollama: /api/chat. */
     contextual: "contextual",
@@ -99,10 +99,54 @@ namespace MultisAgent {
     truncate?: boolean | null;
   }
 
-  model Session {
+  enum CapabilitySupport {
+    supported: "supported",
+    unsupported: "unsupported",
+    unknown: "unknown",
+  }
+
+  /** Откуда получено значение capability (model_capabilities_task.md). */
+  enum CapabilitySource {
+    /** Ответ API провайдера. */
+    provider_api: "provider_api",
+    /** Проверенная таблица совместимости. */
+    documented: "documented",
+    /** Тестовый запрос к модели. */
+    probe: "probe",
+  }
+
+  model CapabilityInfo {
+    support: CapabilitySupport;
+    /** Нет, если `support` — `unknown`. */
+    source?: CapabilitySource;
+  }
+
+  /** Тип сессии: вид, модель и её capabilities. После создания не меняется. */
+  model SessionProfile {
     id: string;
     type: SessionType;
     /** `provider/model`. */
+    model: string;
+    /** Только для Ollama: максимальный `num_ctx` сессий этого типа. Нет — неизвестен. */
+    max_ctx?: int32;
+    /** Ключ — имя capability: `completion`, `tools`, `thinking`, `vision`, `structured_outputs`, `logprobs`, `decision`, `embedding`, ... */
+    capabilities: Record<CapabilityInfo>;
+    capabilities_fetched_at: utcDateTime;
+    created_at: utcDateTime;
+  }
+
+  model CreateSessionProfileRequest {
+    type: SessionType;
+    /** `provider/model`, обязателен; модели по умолчанию нет. */
+    model: string;
+  }
+
+  model Session {
+    id: string;
+    session_profile_id: string;
+    /** Копия из типа сессии. */
+    type: SessionType;
+    /** `provider/model`, копия из типа сессии. */
     model: string;
     /** Только для Ollama. */
     num_ctx?: int32;
@@ -120,13 +164,12 @@ namespace MultisAgent {
   }
 
   model CreateSessionRequest {
-    type: SessionType;
-    /** `provider/model`, обязателен; модели по умолчанию нет. */
-    model: string;
+    /** Тип сессии: вид, модель и capabilities берутся из него. */
+    session_profile_id: string;
     /**
      * Только для Ollama, после создания не меняется. `contextual` — обязателен;
      * `oneshot`, `embedding` — необязателен; `decision` — не принимается.
-     * Больше `context_length` модели — 400.
+     * Больше `max_ctx` типа сессии — 400; если `max_ctx` нет, не проверяется.
      */
     @minValue(1)
     num_ctx?: int32;
@@ -292,17 +335,61 @@ namespace MultisAgent {
 
   #region Operations
 
+  @route("/session-profiles")
+  @post
+  /**
+   * Получает capabilities модели (API провайдера, таблица, тестовые запросы).
+   * 400 — обязательное для вида сессии свойство `unsupported`.
+   */
+  op createSessionProfile(@body body: CreateSessionProfileRequest): {
+    @statusCode statusCode: 201;
+    @body profile: SessionProfile;
+  } | {
+    @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  };
+
+  @route("/session-profiles")
+  @get
+  op listSessionProfiles(): {
+    @statusCode statusCode: 200;
+    @body response: { profiles: SessionProfile[] };
+  };
+
+  @route("/session-profiles/{id}")
+  @get
+  op getSessionProfile(@path id: string): {
+    @statusCode statusCode: 200;
+    @body profile: SessionProfile;
+  } | {
+    @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  };
+
+  @route("/session-profiles/{id}")
+  @delete
+  op deleteSessionProfile(@path id: string): {
+    @statusCode statusCode: 204;
+  } | {
+    @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  };
+
   @route("/session")
   @post
   /**
-   * 400 — модель не подходит типу сессии, недопустимый `num_ctx`, `decision` для DeepSeek.
-   * 409 — Ollama: сессия этого типа уже открыта или модель занята другой сессией.
+   * 400 — недопустимый `num_ctx`.
+   * 404 — тип сессии не найден.
+   * 409 — Ollama: сессия этого вида уже открыта или модель занята другой сессией.
    */
   op createSession(@body body: CreateSessionRequest): {
     @statusCode statusCode: 201;
     @body session: Session;
   } | {
     @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 404;
     @body error: ErrorResponse;
   } | {
     @statusCode statusCode: 409;
