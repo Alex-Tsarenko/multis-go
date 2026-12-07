@@ -241,9 +241,7 @@
 
 Использовать:
 
-`GET https://generativelanguage.googleapis.com/v1beta/models`
-
-Пагинация ответа: `pageSize` / `pageToken` — для получения полного каталога может потребоваться несколько запросов.
+`GET https://generativelanguage.googleapis.com/v1beta/models/{model}` — данные одной модели, пагинация не нужна.
 
 **Идентификация**
 
@@ -641,22 +639,19 @@ type CapabilityInfo struct {
 
 ## **6. Обновление и хранение информации**
 
+Данные запрашиваются **только по требованию и всегда для одной модели**: при первом обращении, которому они нужны (`GET /models/info?model=<id>`, выбор модели, создание сессии). Массового получения характеристик всех моделей, опроса при старте сервера, при подключении провайдера и фонового обновления нет.
+
+Если API провайдера не умеет отдавать одну модель (OpenRouter `/api/v1/models`, DeepSeek `/models`), каталог запрашивается одним запросом и из него берётся нужная модель. Ollama: `/api/show` для этой модели и `/api/tags` (один запрос) для её `digest`. Gemini: `/v1beta/models/{model}`.
+
 Реализовать:
 
-- Получение списка моделей при подключении провайдера.
-- Получение подробных характеристик моделей.
-- Кеширование capabilities. Минимальный in-memory кеш с TTL нужен уже в Фазе 1, иначе `/models/info` будет вызывать `/api/show` для каждой модели на каждый запрос. Ключ: `InstanceID` + `ModelID`, для Ollama дополнительно `ModelDigest` и версия сервера. Персистентный кеш — Фаза 3.
-- Обновление информации при повторном подключении.
-- Обнаружение новых моделей.
-- Обнаружение удалённых моделей.
-- Обнаружение изменений характеристик.
-- Обновление информации о deprecated-моделях.
-- Обработку недоступности API (при ошибке отдавать последнее успешное значение с пометкой устаревания).
+- Получение списка моделей и подробных характеристик по запросу.
+- Кеширование capabilities в памяти с TTL. Без кеша каждый `GET /models/info` и каждое создание сессии будут заново вызывать API провайдера. Ключ: `InstanceID` + `ModelID`, для Ollama дополнительно `ModelDigest` и версия сервера. Персистентный кеш не нужен: после перезапуска данные снова запрашиваются при первом обращении.
+- Повторный запрос после истечения TTL или при смене `digest`/версии сервера Ollama. Изменения характеристик и удаление модели обнаруживаются при таком повторном запросе.
+- Обработку недоступности API (при ошибке отдавать последнее успешное значение из кеша с пометкой устаревания).
 - Обработку частично заполненных ответов.
 - Логирование ошибок получения метаданных.
 - Хранение метаданных свежести: `FetchedAt`, `LastSuccessfulUpdate`, `ProviderVersion`, `ModelDigest` — для корректной работы с устаревшим кешем и инвалидации при смене версии сервера/модели.
-
-Для Ollama обновлять информацию о локальных моделях, для облачных провайдеров — получать актуальные каталоги через их API.
 
 ## **7. Архитектурная привязка к проекту**
 
@@ -665,15 +660,15 @@ type CapabilityInfo struct {
 По правилам проекта `Multis.Agent.Runtime` не зависит от `Multis.Agent.Providers`. Поэтому:
 
 - Общие структуры (`ModelInfo`, `ModelCapabilities`, `ModelLimits`, `ModelParameters`, `ParamSpec`, `ThinkingCapabilities`, `ToolCapabilities`, `ModalityCapabilities`, `ProtocolCapabilities`, `ModelPricing`, `CapabilityInfo`, `Support`, `Confidence`) размещаются в `models/` — это общий слой данных без зависимостей.
-- Интерфейс `CapabilitiesProvider` (метод `GetModelInfo(ctx, model)` и, для каталога UI/API без N+1 запросов, `ListModelInfos(ctx)`) определяется **строго в `runtime/`** — именно Runtime его потребляет (по аналогии с тем, как `providers/client.go` зеркалит `AIClient` и опциональные интерфейсы вроде `ModelLister`). В `models/` — только структуры данных, без интерфейсов.
+- Интерфейс `CapabilitiesProvider` (единственный метод `GetModelInfo(ctx, model)` — данные одной модели) определяется **строго в `runtime/`** — именно Runtime его потребляет (по аналогии с тем, как `providers/client.go` зеркалит `AIClient` и опциональные интерфейсы вроде `ModelLister`). В `models/` — только структуры данных, без интерфейсов.
 - Реализации адаптеров — в `providers/` (`ollama.go`, `openrouter.go`, `deepseek.go`, `gemini.go`), каждый реализует интерфейс.
-- `MultiProviderClient` маршрутизирует `GetModelInfo` через `modelToClient` и агрегирует `ListModelInfos` по всем зарегистрированным клиентам.
+- `MultiProviderClient` маршрутизирует `GetModelInfo` через `modelToClient`.
 - Runtime при формировании запросов обращается к capabilities только через интерфейс, переданный в `Agent`, — без прямых импортов `providers`. Важно: сейчас `Agent` (`runtime/agent.go`) не хранит имя текущей модели (в `app/handlers.go` вызывается `WithModel`, а `MultiProviderClient.WithModel` возвращает клиент конкретного провайдера), поэтому до Фазы 3 нужно либо передавать `model` в `Agent` (или `Run`), либо предусмотреть метод получения `ModelInfo` для привязанной к клиенту модели без аргумента `model`.
 
 ### **7.2. API и UI контракт**
 
-- REST-эндпоинт `GET /models/info` (в стиле существующих `/models`, `/models/unload` в `app/server.go`, без префикса `/api`) возвращает `ModelInfo` для всех настроенных моделей. Схемы запросов/ответов добавляются в `typespec.tsp`, описание — в `specs.md`.
-- UI (`cmd/ui/*`): в селекте модели отображаются бейджи/тултипы — контекстное окно, thinking, tools, источник и достоверность (`Support`/`Confidence` из §3).
+- REST-эндпоинт `GET /models/info` (в стиле существующих `/models`, `/models/unload` в `app/server.go`, без префикса `/api`) принимает параметр `model` (`GET /models/info?model=<id>`) и возвращает `ModelInfo` одной модели. Схемы запросов/ответов добавляются в `typespec.tsp`, описание — в `specs.md`.
+- UI (`cmd/ui/*`): при выборе модели UI запрашивает её `ModelInfo` и показывает бейджи/тултипы — контекстное окно, thinking, tools, источник и достоверность (`Support`/`Confidence` из §3).
 - SSE-событие для capabilities не требуется — это данные конфигурации, а не поток.
 
 ### **7.3. Слияние с `.providers`**
@@ -690,9 +685,9 @@ type CapabilityInfo struct {
 
 Полный объём документа — это целевая архитектура, а не один инкремент. Фазы:
 
-- **Фаза 1 (MVP):** общие структуры + достоверность; `GetModelInfo` / `ListModelInfos` для Ollama и OpenRouter; минимальный in-memory кеш (§6); цены OpenRouter из `/models` (приходят бесплатно); эндпоинт `GET /models/info`; бейджи в UI (context, thinking, tools). Только эти два провайдера — чёткая граница MVP.
-- **Фаза 2:** DeepSeek (включая `effort.supported_levels` и документированные цены с peak/off-peak), Gemini (включая пагинацию и различие `thinkingBudget`/`thinkingLevel`).
-- **Фаза 3:** использование capabilities при формировании запросов (клампинг параметров, отключение неподдерживаемых), персистентный кеш, обновление метаданных.
+- **Фаза 1 (MVP):** общие структуры + достоверность; `GetModelInfo` для Ollama и OpenRouter; минимальный in-memory кеш (§6); цены OpenRouter из `/models` (приходят бесплатно); эндпоинт `GET /models/info`; бейджи выбранной модели в UI (context, thinking, tools). Только эти два провайдера — чёткая граница MVP.
+- **Фаза 2:** DeepSeek (включая `effort.supported_levels` и документированные цены с peak/off-peak), Gemini (включая различие `thinkingBudget`/`thinkingLevel`).
+- **Фаза 3:** использование capabilities при формировании запросов (клампинг параметров, отключение неподдерживаемых).
 - **Фаза 4:** protocol profiles (§4), OpenRouter endpoints-роутинг и тарифы endpoint-провайдеров, расчёт стоимости, runtime validation, полная тест-матрица.
 
 ## **8. Организация Go-кода**
@@ -776,9 +771,9 @@ type CapabilityInfo struct {
 
 - Структуры `ModelInfo`, `CapabilityInfo` и перечисления `Support`/`Confidence` реализованы в `models/`; интерфейс `CapabilitiesProvider` — в `runtime/`.
 - Ollama и OpenRouter возвращают `ModelInfo` через `GetModelInfo`; `MultiProviderClient` маршрутизирует вызовы.
-- Работает минимальный in-memory кеш; повторный запрос `GET /models/info` не вызывает `/api/show` заново.
-- `GET /models/info` описан в `typespec.tsp` и `specs.md`, отдаёт capabilities настроенных моделей.
-- UI отображает бейджи capabilities в селекте модели.
+- Работает минимальный in-memory кеш; повторный `GET /models/info` для той же модели не вызывает `/api/show` заново.
+- `GET /models/info` описан в `typespec.tsp` и `specs.md`, отдаёт capabilities одной указанной модели.
+- UI отображает бейджи capabilities выбранной модели.
 - Модели из `.providers` без данных в API помечаются `Unknown` и не ломают UI.
 - Неизвестные возможности не трактуются как неподдерживаемые.
 
@@ -794,7 +789,7 @@ type CapabilityInfo struct {
 - Учитываются параметры генерации.
 - Учитываются Structured Output и JSON Mode.
 - Учитывается стоимость моделей.
-- Реализовано обновление метаданных.
+- Метаданные запрашиваются по требованию и обновляются по TTL.
 - Добавлены автоматические тесты.
 
 **Рекомендуемый порядок разработки:**
@@ -803,7 +798,7 @@ type CapabilityInfo struct {
 2. Интерфейс `CapabilitiesProvider` и роутинг в `MultiProviderClient` (§7.1).
 3. Ollama → OpenRouter → кеш + эндпоинт + UI (Фаза 1).
 4. DeepSeek → Gemini (Фаза 2).
-5. Использование capabilities в запросах, персистентный кеш, обновление (Фаза 3).
+5. Использование capabilities в запросах (Фаза 3).
 6. Protocol profiles, endpoint-тарифы, runtime validation, тесты (Фаза 4).
 
 *Примечание:* DeepSeek `/models` возвращает `context_window`, `max_output_tokens`, модальности, уровни thinking и некоторые протокольные возможности, но не все перечисленные функции генерации. Их нельзя автоматически считать обнаруженными через этот endpoint.
