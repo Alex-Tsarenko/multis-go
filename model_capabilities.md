@@ -62,11 +62,11 @@
 - Наличие thinking — из `capabilities` (или `thinking` в `/api/show`).
 - Поддерживаемые уровни и возможность включения/отключения: актуальный `/api/show` возвращает объект `thinking` с полями `values` (булевы `[false, true]`, `[false]` или строковые уровни вроде `["low", "medium", "high"]`) и `default` → `Confirmed`, источник `provider_api`. Если объект `thinking` отсутствует (старая версия Ollama), уровни и способ отключения брать из проверенной таблицы совместимости (`documented`), иначе `Unknown`.
 
-Сохранять исходные `template`, `parameters`, `model_info` в `RawMetadata` (§2.8) для последующего анализа и совместимости. Версию сервера (`/api/version`) извлекать обязательно — она нужна для проверки `decision` (≥ v0.35.1) и сопоставления с таблицами совместимости.
+Сохранять исходные `template`, `parameters`, `model_info` в `RawMetadata` (§2.8) для последующего анализа и совместимости. Версию сервера (`/api/version`) извлекать обязательно — она нужна для сопоставления с таблицами совместимости.
 
 Примечание: `OllamaClient` в проекте уже использует native `POST /api/chat` и передаёт `options.num_ctx` per-request.
 
-Виды сессий (`two_sessions.md`) используют разные endpoint'ы Ollama: `contextual` — `/api/chat`, `oneshot` — `/api/generate`, `decision` — `/v1/systemone`, `embedding` — `/api/embed`. `/v1/systemone` требует Ollama ≥ v0.35.0 (изображения для Clef — ≥ v0.35.1): версию из `/api/version` проверять при создании типа сессии вида `decision`.
+Виды сессий (`two_sessions.md`) используют разные endpoint'ы Ollama: `contextual` — `/api/chat`, `oneshot` — `/api/generate`, `decision` — `/v1/systemone`, `embedding` — `/api/embed`.
 
 Источник: [Ollama API](https://docs.ollama.com/api), [System One API](https://docs.ollama.com/api/systemone).
 
@@ -203,11 +203,11 @@
 
 **API-протоколы**
 
-- OpenAI Chat Completions — единственный протокол DeepSeek, используемый проектом сейчас.
-- OpenAI Responses API.
+- OpenAI Chat Completions — основной протокол DeepSeek для генерации.
+- OpenAI Responses API — используется для structured outputs: схема передаётся через `text.format` с `{"type": "json_schema", "name": "...", "schema": {...}}`. Через Chat Completions доступен только JSON mode без схемы.
 - Anthropic Messages API.
 
-Примечание: проект работает только через `/chat/completions`. Responses и Anthropic Messages описываются в модели данных как профили протоколов (`ModelInfo.Protocols`), но их реализация — отдельная задача. Перед включением в модель необходимо проверить фактическую поддержку каждого протокола в документации DeepSeek; неподтверждённые протоколы не считать доступными.
+Примечание: генеративные запросы идут через `/chat/completions`, structured outputs — через `/responses`. Anthropic Messages описывается в модели данных как профиль протокола (`ModelInfo.Protocols`), но его реализация — отдельная задача. Перед включением в модель необходимо проверить фактическую поддержку каждого протокола в документации DeepSeek; неподтверждённые протоколы не считать доступными.
 
 **Особенности протоколов**
 
@@ -219,8 +219,8 @@
 **Дополнительные возможности**
 
 - Function Calling.
-- Structured Output.
-- JSON Output.
+- Structured Output (JSON Schema — только через Responses API, `text.format`).
+- JSON Output (JSON mode — через Chat Completions).
 - Streaming.
 - Vision (из `input_modalities`).
 
@@ -228,7 +228,7 @@
 
 **Вне scope:** FIM и Chat Prefix Completion — агент их не использует.
 
-**Embeddings:** у DeepSeek нет embedding API, поэтому capability `embedding` — `Unsupported`, а создание типа сессии вида `embedding` для DeepSeek отклоняется (`two_sessions.md`).
+**Embeddings:** у DeepSeek нет embedding API, поэтому capability `embedding` — `Unsupported`, а создание профайла сессии вида `embedding` для DeepSeek отклоняется (`two_sessions.md`).
 
 Источник: [DeepSeek Models API](https://api-docs.deepseek.com/api/list-models/).
 
@@ -444,7 +444,7 @@
 
 ### **2.8. Модель `ModelInfo` — единое представление**
 
-`ModelInfo` — корневая структура, объединяющая всё описанное выше. Её возвращает `GetModelInfo`, она хранится в типе сессии (`SessionProfile`) и отдаётся в API — единый формат, без разных представлений в разных слоях:
+`ModelInfo` — корневая структура, объединяющая всё описанное выше. Её возвращает `GetModelInfo`, она хранится в профайле сессии (`SessionProfile`) и отдаётся в API — единый формат, без разных представлений в разных слоях:
 
 ```go
 type ModelCapabilities map[string]CapabilityInfo

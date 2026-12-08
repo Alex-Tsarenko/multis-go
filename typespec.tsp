@@ -19,7 +19,7 @@ namespace MultisAgent {
     error: "error",
   }
 
-  /** Вид сессии; задаётся в типе сессии (`SessionProfile`) и не меняется (two_sessions.md). */
+  /** Вид сессии; задаётся в профайле сессии (`SessionProfile`) и не меняется (two_sessions.md). */
   enum SessionType {
     /** С контекстом: агентная сессия (ReAct-цикл с инструментами). Ollama: /api/chat. */
     contextual: "contextual",
@@ -121,7 +121,120 @@ namespace MultisAgent {
     source?: CapabilitySource;
   }
 
-  /** Тип сессии: вид, модель и её capabilities. После создания не меняется. */
+  #region ModelInfo
+
+  /** Лимиты контекста и генерации (model_capabilities.md §2.1). */
+  model ModelLimits {
+    /** Общий размер контекста (может включать input+output). */
+    context_window?: int32;
+    max_input_tokens?: int32;
+    max_output_tokens?: int32;
+  }
+
+  /** Детали thinking; читаются только если `capabilities["thinking"]` — supported (model_capabilities.md §2.3). */
+  model ThinkingCapabilities {
+    /** Отключить reasoning нельзя. */
+    mandatory?: boolean;
+    /** Уровни — строки, набор определяется провайдером. */
+    levels?: string[];
+    default_level?: string;
+    /** Числовой бюджет (Gemini thinkingBudget). */
+    budget_min?: int32;
+    budget_max?: int32;
+    budget_default?: int32;
+    /** Специальные значения бюджета: "off", "dynamic" и т.п. */
+    budget_special?: string[];
+  }
+
+  /** Детали function calling; читаются только если `capabilities["tools"]` — supported (§2.4). */
+  model ToolCapabilities {
+    parallel_calls?: boolean;
+    forced_choice?: boolean;
+    no_tools?: boolean;
+    dynamic_loading?: boolean;
+    parameters_schema?: boolean;
+  }
+
+  /** Мультимодальность: вход и выход разделены (§2.5). */
+  model ModalityCapabilities {
+    input?: string[];
+    output?: string[];
+  }
+
+  /** Параметр генерации (§2.6). */
+  model ParamSpec {
+    support: CapabilitySupport;
+    source?: CapabilitySource;
+    /** Имя параметра в конкретном API. */
+    api_name?: string;
+    default?: unknown;
+    /** Допустимые значения и ограничения, если известны. */
+    values?: unknown;
+    constraints?: Record<unknown>;
+    deprecated?: boolean;
+  }
+
+  /** Стоимость и тарифы (§2.7). Цены — decimal строками. */
+  model ModelPricing {
+    status: "price_unknown" | "price_known" | "price_free";
+    currency?: string;
+    /** Единица тарификации: "per_token", "per_request" и т.п. */
+    unit?: string;
+    input?: string;
+    output?: string;
+    cache_read?: string;
+    cache_write?: string;
+    /** Peak/off-peak тарифы, если провайдер их различает. */
+    peak_input?: string;
+    peak_output?: string;
+  }
+
+  /**
+   * Единое представление возможностей модели (model_capabilities.md §2.8).
+   * `capabilities` — единственный источник истины для флагов поддержки.
+   */
+  model ModelInfo {
+    /** Идентификация экземпляра: одна модель у разных провайдеров/base_url — разные экземпляры. */
+    provider: string;
+    instance_id: string;
+    /** ID модели у провайдера (нормализованный). */
+    model_id: string;
+    base_model_id?: string;
+    base_url?: string;
+    /** Профиль протокола: "openai_chat" | "ollama" | "gemini_generate" | "openai_responses" | ... */
+    protocol?: string;
+
+    name?: string;
+    description?: string;
+    family?: string;
+    architecture?: string;
+    parameter_size?: string;
+    quantization?: string;
+    version?: string;
+    knowledge_cutoff?: string;
+    expiration_date?: string;
+    deprecated?: boolean;
+
+    limits?: ModelLimits;
+    capabilities: Record<CapabilityInfo>;
+    thinking?: ThinkingCapabilities;
+    tools?: ToolCapabilities;
+    modalities?: ModalityCapabilities;
+    params?: Record<ParamSpec>;
+    /** Профили API-протоколов; детали уточняются. */
+    protocols?: Record<unknown>;
+    pricing?: ModelPricing;
+    raw_metadata?: Record<unknown>;
+
+    /** Когда получены сведения. */
+    fetched_at: utcDateTime;
+    /** Версия сервера/API провайдера, если доступна. */
+    provider_version?: string;
+  }
+
+  #endregion
+
+  /** Профайл сессии: вид, модель и её возможности. После создания не меняется. */
   model SessionProfile {
     id: string;
     type: SessionType;
@@ -129,9 +242,8 @@ namespace MultisAgent {
     model: string;
     /** Только для Ollama: максимальный `num_ctx` сессий этого типа. Нет — неизвестен. */
     max_ctx?: int32;
-    /** Ключ — имя capability: `completion`, `tools`, `thinking`, `vision`, `structured_outputs`, `logprobs`, `decision`, `embedding`, ... */
-    capabilities: Record<CapabilityInfo>;
-    capabilities_fetched_at: utcDateTime;
+    /** Полные сведения о модели (model_capabilities.md §2.8). */
+    model_info: ModelInfo;
     created_at: utcDateTime;
   }
 
@@ -144,9 +256,9 @@ namespace MultisAgent {
   model Session {
     id: string;
     session_profile_id: string;
-    /** Копия из типа сессии. */
+    /** Копия из профайла сессии. */
     type: SessionType;
-    /** `provider/model`, копия из типа сессии. */
+    /** `provider/model`, копия из профайла сессии. */
     model: string;
     /** Только для Ollama. */
     num_ctx?: int32;
@@ -164,12 +276,12 @@ namespace MultisAgent {
   }
 
   model CreateSessionRequest {
-    /** Тип сессии: вид, модель и capabilities берутся из него. */
+    /** Профайл сессии: вид, модель и capabilities берутся из него. */
     session_profile_id: string;
     /**
      * Только для Ollama, после создания не меняется. `contextual` — обязателен;
      * `oneshot`, `embedding` — необязателен; `decision` — не принимается.
-     * Больше `max_ctx` типа сессии — 400; если `max_ctx` нет, не проверяется.
+     * Больше `max_ctx` профайла сессии — 400; если `max_ctx` нет, не проверяется.
      */
     @minValue(1)
     num_ctx?: int32;
@@ -217,7 +329,7 @@ namespace MultisAgent {
     state: unknown;
     /** Именованные вопросы, 1–64. */
     questions: Record<DecisionQuestion>;
-    /** Base64; только vision decision-модель (Clef), Ollama ≥ v0.35.1. */
+    /** Base64; только vision decision-модель (Clef). */
     images?: string[];
   }
 
@@ -379,7 +491,7 @@ namespace MultisAgent {
   @post
   /**
    * 400 — недопустимый `num_ctx`.
-   * 404 — тип сессии не найден.
+   * 404 — профиль сессии не найден.
    * 409 — Ollama: сессия этого вида уже открыта или модель занята другой сессией.
    */
   op createSession(@body body: CreateSessionRequest): {
