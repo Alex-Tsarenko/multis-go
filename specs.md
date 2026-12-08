@@ -10,28 +10,33 @@
 
 ├── models/
 │   ├── server_events.go # Server события (ServerEvent, ReasoningData, MessageData, ToolCallData, etc.)
-│   ├── session.go     # Сессии (Session, SessionType, SessionStatus)
-│   └── request.go     # API запросы/ответы (CreateSessionRequest, SendMessageRequest, decision/embedding, ErrorResponse)
+│   ├── session.go       # Сессии и профайлы (Session, SessionProfile, SessionType, SessionStatus)
+│   ├── model_info.go    # ModelInfo, CapabilityInfo, ModelLimits, ... (model_capabilities.md §2.8)
+│   └── request.go       # API запросы/ответы (CreateSessionRequest, SendMessageRequest, decision/embedding, ErrorResponse)
 ├── runtime/
-│   ├── agent.go       # ReAct-цикл агента
-│   └── context.go     # Управление контекстом и историей
+│   ├── agent.go         # ReAct-цикл агента
+│   ├── context.go       # Управление контекстом и историей
+│   └── capabilities.go  # Интерфейс CapabilitiesProvider
 ├── providers/
-│   ├── client.go      # Интерфейс AIClient
-│   └── deepseek.go    # Реализация DeepSeek API
+│   ├── client.go        # Интерфейс AIClient
+│   ├── deepseek.go      # Реализация DeepSeek API
+│   ├── ollama.go        # Реализация Ollama API
+│   ├── openrouter.go    # Реализация OpenRouter API
+│   └── gemini.go        # Реализация Gemini API
 ├── app/
-│   ├── server.go      # HTTP сервер
-│   ├── handlers.go    # REST API обработчики
-│   └── sse.go         # SSE стриминг
+│   ├── server.go        # HTTP сервер
+│   ├── handlers.go      # REST API обработчики
+│   └── sse.go           # SSE стриминг
 ├── sandbox/
-│   ├── filesystem.go  # Безопасный доступ к файлам
-│   ├── command.go     # Безопасное выполнение команд
-│   └── validation.go  # Валидация путей
-├── ui/
-│   ├── index.html     # Web UI
-│   ├── app.js         # SSE клиент
-│   └── style.css      # Стили
+│   ├── filesystem.go    # Безопасный доступ к файлам
+│   ├── command.go       # Безопасное выполнение команд
+│   └── validation.go    # Валидация путей
 └── cmd/
-    └── main.go        # Точка входа с //go:embed
+    ├── main.go          # Точка входа с //go:embed
+    └── ui/
+        ├── index.html   # Web UI
+        ├── app.js       # SSE клиент
+        └── style.css    # Стили
 
 ## 2. Ключевые компоненты бэкенда
 
@@ -69,10 +74,10 @@
 ### 2.5. Виды сессий
 Подробная постановка — `two_sessions.md`, API — `typespec.tsp`.
 - Одновременно работает несколько сессий; у каждой свои провайдер, модель и параметры. Сессия создаётся по профайлу сессии — заготовке с видом (`contextual`, `oneshot`, `decision`, `embedding`), моделью и её capabilities (`model_capabilities_task.md`); `num_ctx` задаётся при создании сессии. После создания они не меняются; модели по умолчанию нет.
-- Профайл сессии: `POST /session-profiles` (capabilities модели определяются при создании: API провайдера → таблица → тестовые запросы; `400`, если обязательное для вида свойство `unsupported`), `GET /session-profiles[/{id}]`, `DELETE /session-profiles/{id}`. `POST /session` принимает `session_profile_id` и `num_ctx`.
+- Профайл сессии: `POST /session-profiles` (capabilities модели определяются при создании: API провайдера → таблица → тестовые запросы; `400`, если обязательное для вида свойство `unsupported`), `GET /session-profiles[/{id}]`, `DELETE /session-profiles/{id}` (`409` при открытых по профилю сессиях). `POST /session` принимает `session_profile_id` и `num_ctx`.
 - `contextual` — агентная сессия (ReAct-цикл, §2.3–2.4), `POST /session/{id}/message` + SSE. `oneshot` — тот же endpoint без истории. `decision` — `POST /session/{id}/decision`, `embedding` — `POST /session/{id}/embedding`; оба без потока.
 - Параметры из запроса сохраняются в сессии, `null` удаляет параметр; значений по умолчанию у сервера нет. Поддержка полей проверяется по capabilities модели (`model_capabilities.md`).
-- Запросы в одну сессию выполняются по очереди, параллельный запрос — `409`.
+- Запросы в одну сессию выполняются по очереди, параллельный запрос — `409`. Все запросы к LLM — любых сессий и провайдеров — выполняются последовательно; параллельные вызовы инструментов не используются.
 - Требуется Ollama ≥ v0.35.1.
 - Ollama: не более одной сессии каждого вида на весь сервер, модели разные; модель держится в памяти `keep_alive: -1` и выгружается (`keep_alive: 0`) при закрытии сессии и остановке сервера. Сессии не переживают перезапуск.
 
@@ -87,6 +92,6 @@
 
 ## 4. Сборка и поставка
 
-- **Команда сборки:** `go build -o agent main.go`
+- **Команда сборки:** `go build -o agent ./cmd`
 - **Результат:** Единый статически слинкованный бинарный файл (10–15 МБ), готовый к запуску на машине пользователя без внешних зависимостей (Docker, Node.js, Python).
 

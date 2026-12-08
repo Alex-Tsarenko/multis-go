@@ -52,17 +52,11 @@ namespace MultisAgent {
   }
 
   model AppSettings {
-    last_model?: string;
     security_mode?: SecurityMode;
   }
 
   model UpdateAppSettingsRequest {
-    last_model?: string;
     security_mode?: SecurityMode;
-  }
-
-  model UnloadModelRequest {
-    model: string;
   }
 
   model SessionMessage {
@@ -87,7 +81,7 @@ namespace MultisAgent {
     seed?: int32 | null;
     /** `"json"` или JSON-схема. Обязателен для `decision` у не-Ollama провайдеров. */
     format?: "json" | Record<unknown> | null;
-    /** `true`/`false` или уровень (`"low"`, `"medium"`, `"high"`) — по ThinkingCapabilities модели. */
+    /** `true`/`false` или уровень (`"low"`, `"medium"`, `"high"`) — по ThinkingCapabilities модели. Передаётся провайдеру как есть. */
     think?: boolean | string | null;
     logprobs?: boolean | null;
     top_logprobs?: int32 | null;
@@ -117,7 +111,7 @@ namespace MultisAgent {
 
   model CapabilityInfo {
     support: CapabilitySupport;
-    /** Нет, если `support` — `unknown`. */
+    /** Метод, давший значение; отсутствует, если свойство вообще не оценивалось. */
     source?: CapabilitySource;
   }
 
@@ -138,12 +132,8 @@ namespace MultisAgent {
     /** Уровни — строки, набор определяется провайдером. */
     levels?: string[];
     default_level?: string;
-    /** Числовой бюджет (Gemini thinkingBudget). */
-    budget_min?: int32;
-    budget_max?: int32;
-    budget_default?: int32;
-    /** Специальные значения бюджета: "off", "dynamic" и т.п. */
-    budget_special?: string[];
+    /** API возвращает reasoning в ответе. */
+    returns_reasoning?: boolean;
   }
 
   /** Детали function calling; читаются только если `capabilities["tools"]` — supported (§2.4). */
@@ -208,11 +198,7 @@ namespace MultisAgent {
     description?: string;
     family?: string;
     architecture?: string;
-    parameter_size?: string;
-    quantization?: string;
     version?: string;
-    knowledge_cutoff?: string;
-    expiration_date?: string;
     deprecated?: boolean;
 
     limits?: ModelLimits;
@@ -220,9 +206,9 @@ namespace MultisAgent {
     thinking?: ThinkingCapabilities;
     tools?: ToolCapabilities;
     modalities?: ModalityCapabilities;
+    /** Размерность embedding-вектора (`embedding_length` и т.п.); только для embedding-моделей. */
+    embedding_dimensions?: int32;
     params?: Record<ParamSpec>;
-    /** Профили API-протоколов; детали уточняются. */
-    protocols?: Record<unknown>;
     pricing?: ModelPricing;
     raw_metadata?: Record<unknown>;
 
@@ -249,7 +235,10 @@ namespace MultisAgent {
 
   model CreateSessionProfileRequest {
     type: SessionType;
-    /** `provider/model`, обязателен; модели по умолчанию нет. */
+    /**
+     * `provider/model`, обязателен; модели по умолчанию нет.
+     * Разделитель — первый `/` (имена моделей сами могут содержать `/`).
+     */
     model: string;
   }
 
@@ -333,9 +322,11 @@ namespace MultisAgent {
     images?: string[];
   }
 
-  /** Не-Ollama провайдеры: как oneshot, `format` обязателен (в запросе или в сессии). */
+  /** Не-Ollama провайдеры: как oneshot, но `format` обязателен (в запросе или в сессии). */
   model TextDecisionRequest {
     ...GenerationParams;
+    /** Обязателен: `"json"` или JSON-схема. */
+    format: "json" | Record<unknown>;
     content: string;
     images?: string[];
   }
@@ -353,6 +344,7 @@ namespace MultisAgent {
     confidence?: float64;
   }
 
+  /** Поля `input_tokens`/`output_tokens` соответствуют контракту `/v1/systemone` (Ollama) — намеренно отличаются от `UsageData`. */
   model DecisionUsage {
     input_tokens: int32;
     output_tokens: int32;
@@ -478,12 +470,20 @@ namespace MultisAgent {
     @body error: ErrorResponse;
   };
 
+  /**
+   * 204 — удалён.
+   * 404 — профиль не найден.
+   * 409 — по профилю есть открытые сессии.
+   */
   @route("/session-profiles/{id}")
   @delete
   op deleteSessionProfile(@path id: string): {
     @statusCode statusCode: 204;
   } | {
     @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 409;
     @body error: ErrorResponse;
   };
 
@@ -548,6 +548,7 @@ namespace MultisAgent {
   /**
    * Только `decision`, без потока. Ollama — SystemOne-запрос и ответ,
    * остальные провайдеры — Text-запрос и ответ; чужой формат — 400.
+   * 502/504 — ошибка или таймаут провайдера.
    */
   @route("/session/{id}/decision")
   @post
@@ -566,9 +567,15 @@ namespace MultisAgent {
   } | {
     @statusCode statusCode: 409;
     @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 502;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 504;
+    @body error: ErrorResponse;
   };
 
-  /** Только `embedding`, без потока. */
+  /** Только `embedding`, без потока. 502/504 — ошибка или таймаут провайдера. */
   @route("/session/{id}/embedding")
   @post
   op embed(@path id: string, @body body: EmbeddingRequest): {
@@ -582,6 +589,12 @@ namespace MultisAgent {
     @body error: ErrorResponse;
   } | {
     @statusCode statusCode: 409;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 502;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 504;
     @body error: ErrorResponse;
   };
 
@@ -641,19 +654,6 @@ namespace MultisAgent {
   op listModels(): {
     @statusCode statusCode: 200;
     @body response: { models: string[] };
-  };
-
-  @route("/models/unload")
-  @post
-  op unloadModel(@body body: UnloadModelRequest): {
-    @statusCode statusCode: 200;
-    @body status: { status: "unloaded", model: string };
-  } | {
-    @statusCode statusCode: 400;
-    @body error: ErrorResponse;
-  } | {
-    @statusCode statusCode: 500;
-    @body error: ErrorResponse;
   };
 
   #endregion

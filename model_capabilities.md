@@ -1,4 +1,4 @@
-# **Model Capabilities — справочник по API провайдеров**
+# **Model Capabilities — спецификация возможностей моделей**
 
 Как получать и разбирать сведения о возможностях модели у Ollama, OpenRouter, DeepSeek и Gemini и в какие структуры их складывать. Постановка задачи, проверки, API и порядок работы — в [model_capabilities_task.md](model_capabilities_task.md).
 
@@ -32,7 +32,7 @@
 - decision (модели, обученные для System One: `nimble`, `clef` и др.) — нужен для выбора модели `decision`-сессии: `/v1/systemone` принимает только такие модели. Определять по `capabilities`, если Ollama возвращает соответствующее значение, иначе по проверенной таблице (`documented`).
 - Другие значения из `capabilities`, если они появятся.
 
-Важно: поле `capabilities` возвращается только свежими версиями Ollama. Порядок определения для Ollama:
+Требуется Ollama ≥ v0.35.1: `/api/show` возвращает `capabilities` и объект `thinking`. Порядок определения для Ollama:
 
 - Явное поле `capabilities` в ответе `/api/show` → `Supported`/`Unsupported`, источник `provider_api`.
 - Проверенная таблица совместимости конкретной модели и версии → источник `documented`.
@@ -60,7 +60,7 @@
 **Thinking**
 
 - Наличие thinking — из `capabilities` (или `thinking` в `/api/show`).
-- Поддерживаемые уровни и возможность включения/отключения: актуальный `/api/show` возвращает объект `thinking` с полями `values` (булевы `[false, true]`, `[false]` или строковые уровни вроде `["low", "medium", "high"]`) и `default` → `Confirmed`, источник `provider_api`. Если объект `thinking` отсутствует (старая версия Ollama), уровни и способ отключения брать из проверенной таблицы совместимости (`documented`), иначе `Unknown`.
+- Поддерживаемые уровни и возможность включения/отключения: `/api/show` возвращает объект `thinking` с полями `values` (булевы `[false, true]`, `[false]` или строковые уровни вроде `["low", "medium", "high"]`) и `default` → `Supported`/`Unsupported`, источник `provider_api`. Если объект `thinking` отсутствует, уровни и способ отключения брать из проверенной таблицы совместимости (`documented`), иначе `Unknown`.
 
 Сохранять исходные `template`, `parameters`, `model_info` в `RawMetadata` (§2.8) для последующего анализа и совместимости. Версию сервера (`/api/version`) извлекать обязательно — она нужна для сопоставления с таблицами совместимости.
 
@@ -163,6 +163,8 @@
 - Доступность endpoint.
 
 Отдельно реализовать возможность ограничения маршрутизации через `provider.require_parameters`.
+
+В `ModelInfo` попадают данные `top_provider` — дефолтного endpoint'а, на который роутит OpenRouter; остальные endpoint'ы сохраняются в `RawMetadata`.
 
 Источник: [OpenRouter Models API](https://openrouter.ai/docs/api/api-reference/models/get-models).
 
@@ -323,7 +325,7 @@
 
 Хранимые поля — только эти три. Четвёртое значение вычисляется и **не хранится**:
 
-- `EffectiveMaxOutput(promptTokens int) int` — метод `ModelLimits`: фактически доступный output с учётом уже отправленных входных токенов. Если `MaxInputTokens > 0` и `promptTokens >= MaxInputTokens`, возвращает `0`. Иначе берёт `MaxOutputTokens` (если `> 0`) и ограничивает сверху величиной `max(0, ContextWindow - promptTokens)` (если `ContextWindow > 0`, т.к. `ContextWindow` — общий лимит input+output; у Gemini `inputTokenLimit` пишется в `MaxInputTokens`, а не в `ContextWindow`). Метод учитывает только известные (ненулевые) значения и никогда не возвращает отрицательное число. `promptTokens` — оценка: у Ollama и DeepSeek нет эндпоинта подсчёта токенов, поэтому используется оценочный счётчик; у Gemini есть `countTokens`.
+- `EffectiveMaxOutput(promptTokens int) int` — метод `ModelLimits`: фактически доступный output с учётом уже отправленных входных токенов. Если `MaxInputTokens > 0` и `promptTokens >= MaxInputTokens`, возвращает `0`. Иначе берёт `MaxOutputTokens` (если `> 0`) и ограничивает сверху величиной `max(0, ContextWindow - promptTokens)` (если `ContextWindow > 0`, т.к. `ContextWindow` — общий лимит input+output; у Gemini `inputTokenLimit` пишется в `MaxInputTokens`, а не в `ContextWindow`). Метод учитывает только известные (ненулевые) значения и никогда не возвращает отрицательное число. `promptTokens` — оценка: у Ollama и DeepSeek нет эндпоинта подсчёта токенов, поэтому используется оценочный счётчик; у Gemini есть `countTokens`. У Ollama `<architecture>.context_length` записывается в `ContextWindow` (общий лимит input+output); `MaxInputTokens` и `MaxOutputTokens` не заполняются, если провайдер их не отдаёт.
 
 ### **2.2. Основные характеристики**
 
@@ -349,7 +351,6 @@
 
 - Возможность отключения. Признак `Mandatory` (отключить нельзя) хранится явно — у OpenRouter он приходит в `reasoning.mandatory`.
 - Уровни — **строки, набор определяется провайдером**, жёсткий enum не вводить. Примеры: DeepSeek — `low`/`high`/`max`; OpenRouter — `high`/`medium`/`low`/`minimal`; Gemini — значения `thinkingLevel`.
-- Числовой бюджет (Gemini `thinkingBudget`): минимум, максимум, значение по умолчанию и специальные значения («выключено», «динамический»), если они есть. Уровни и бюджет — разные механизмы, хранятся раздельно.
 - Уровень по умолчанию.
 - Передача уровня в API.
 - Получение reasoning в ответе.
@@ -362,14 +363,13 @@
 
 Факт поддержки Function Calling хранится в `Capabilities["tools"]` (§2.8). В `ToolCapabilities` предусмотреть детали:
 
-- Поддержку нескольких инструментов.
-- Автоматический выбор инструмента.
-- Принудительный выбор инструмента.
-- Запрет вызова инструментов.
-- Параллельные вызовы инструментов.
-- Изменение набора инструментов в ходе диалога.
-- Динамическую загрузку инструментов, если поддерживается.
-- Поддержку JSON Schema для параметров инструментов.
+- Параллельные вызовы инструментов (`parallel_calls`).
+- Принудительный выбор инструмента (`forced_choice`).
+- Запрет вызова инструментов (`no_tools`).
+- Динамическую загрузку инструментов, если поддерживается (`dynamic_loading`).
+- Поддержку JSON Schema для параметров инструментов (`parameters_schema`).
+
+Остальные свойства (поддержка нескольких инструментов, автоматический выбор, изменение набора в ходе диалога) типизированными полями не описываются — при необходимости сохраняются в `RawMetadata`. Параллельные tool calls сервером не используются: вызовы исполняются последовательно.
 
 ### **2.5. Мультимодальность**
 
@@ -404,11 +404,9 @@
 - `stop`;
 - `frequency_penalty`;
 - `presence_penalty`;
-- `repetition_penalty`;
-- `response_format`;
-- `structured_outputs`;
-- `tool_choice`;
-- `reasoning_effort`.
+- `repetition_penalty`.
+
+Параметры, являющиеся capabilities (`structured_outputs`, `json_mode`, `logprobs`/`top_logprobs`, `tool_choice`, `reasoning_effort`/`think`), здесь не дублируются — их поддержка хранится только в `Capabilities` (§2.8).
 
 Для каждого параметра предусмотреть:
 
@@ -428,9 +426,10 @@
 - Стоимости кешированных токенов.
 - Лимита контекста.
 - Лимита output.
-- Ограничений запросов.
-- Ограничений параллельных запросов, если доступны.
+- Ограничений запросов (rate limits).
 - Информации о прекращении поддержки модели.
+
+Параллелизм запросов отсутствует by design: все LLM-вызовы сериализуются, поэтому лимиты параллельных запросов не хранятся.
 
 Для `ModelPricing` дополнительно:
 
@@ -460,15 +459,17 @@ type ModelInfo struct {
     Protocol    string // "openai_chat" | "ollama" | "gemini_generate" | ...
 
     // Описание и жизненный цикл
-    Name, Description                         string
-    Family, Architecture, ParameterSize, Quantization string
-    Version                                   string
-    KnowledgeCutoff                           string
-    ExpirationDate                            string
-    Deprecated                                bool
+    Name, Description              string
+    Family, Architecture           string
+    Version                        string
+    Deprecated                     bool
 
     // Лимиты (§2.1): три хранимых поля + метод EffectiveMaxOutput
     Limits ModelLimits
+
+    // Размерность embedding-вектора (`embedding_length` и т.п.);
+    // 0 — неизвестна. Только для embedding-моделей.
+    EmbeddingDimensions int
 
     // Возможности (§2.2–§2.5, §3).
     // Capabilities — ЕДИНСТВЕННЫЙ источник истины для флагов
@@ -484,9 +485,6 @@ type ModelInfo struct {
 
     // Параметры генерации (§2.6)
     Params ModelParameters
-
-    // Профили API-протоколов
-    Protocols map[string]ProtocolCapabilities
 
     // Стоимость (§2.7). Нулевое значение: Status == PriceUnknown.
     Pricing ModelPricing
@@ -508,7 +506,7 @@ type ModelInfo struct {
 
 | Провайдер | Правило |
 | --------- | ------- |
-| Ollama | Поле `capabilities` отсутствует (старая версия) → `Unknown`. Возможность в списке → `Supported`; список есть, возможности в нём нет → `Unsupported`. Объект `thinking` в `/api/show`: `values` только `[false]` → `Unsupported`; `[false, true]` или массив уровней → `Supported`; объект `thinking` отсутствует → определять по `capabilities`/`documented`/`Unknown`. |
+| Ollama | Требуется ≥ v0.35.1. Возможность в списке `capabilities` → `Supported`; список есть, возможности в нём нет → `Unsupported`; `capabilities` отсутствует → `Unknown`. Объект `thinking` в `/api/show`: `values` только `[false]` → `Unsupported`; `[false, true]` или массив уровней → `Supported`; объект `thinking` отсутствует → определять по `capabilities`/`documented`/`Unknown`. |
 | OpenRouter, параметры | Параметр есть в `supported_parameters` → `Supported`. Список непустой, параметра в нём нет → `Unsupported`. Список отсутствует или пуст → `Unknown`. |
 | OpenRouter, reasoning | Объект `reasoning` есть → `Supported`. Объекта нет у обычной модели, при этом `supported_parameters` непустой и не содержит `reasoning`/`include_reasoning` → `Unsupported`. Объекта нет у роутера (`openrouter/auto`, `openrouter/free`) → `Unknown`. |
 | DeepSeek | Необязательные поля (`context_window`, `max_output_tokens` и др.) отсутствуют → `Unknown`. Если `input_modalities` присутствует, отсутствие в нём `image` → `Unsupported`. Возможности, которых нет в `/models`, берутся из `documented`. |
