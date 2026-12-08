@@ -34,9 +34,9 @@
 
 Требуется Ollama ≥ v0.35.1: `/api/show` возвращает `capabilities` и объект `thinking`. Порядок определения для Ollama:
 
-- Явное поле `capabilities` в ответе `/api/show` → `Supported`/`Unsupported`, источник `provider_api`.
+- Значение присутствует в поле `capabilities` ответа `/api/show` → `Supported`, источник `provider_api`; отсутствует в списке или поле отсутствует → `Unknown`.
 - Проверенная таблица совместимости конкретной модели и версии → источник `documented`.
-- Иначе — тестовый запрос (`probe`), если свойство нужно виду сессии, или `Unknown`.
+- Иначе — тестовый запрос (`probe`), если свойство нужно виду сессии (по результатам проверки становится `Supported` или `Unsupported`, при ошибке проверки остаётся `Unknown`), иначе `Unknown`.
 - По `details.family`, `model_info` и `parameters` поддержку не выводить.
 
 **Контекст**
@@ -77,7 +77,7 @@
 - `GET /api/v1/models`.
 - `GET /api/v1/models/{author}/{slug}/endpoints` — подробная информация об endpoint-провайдерах. Вызывается только для конкретной модели.
 
-Переработать существующий `OpenRouterClient.ListModels`: сейчас при наличии `models` в `.providers` (`fallbackModels`) он делает ранний `return` без обращения к `/models`. Discovery должен запрашивать `/api/v1/models`, а список из `.providers` использовать как фильтр (белый список) и fallback при недоступности API.
+Для общего списка моделей (`GET /models` / `ListModels`) в случае OpenRouter из-за большого размера каталога берутся **только** модели, явно перечисленные в `.providers`. При получении capabilities конкретной модели (`GetModelInfo`, создание профайла сессии) запрашиваются `GET /api/v1/models` и `GET /api/v1/models/{author}/{slug}/endpoints`.
 
 **Идентификация**
 
@@ -415,7 +415,7 @@
 - Значение по умолчанию.
 - Ограничения.
 - Название параметра в конкретном API.
-- Статус `deprecated`, если провайдер объявил параметр устаревшим (например, `frequency_penalty`/`presence_penalty` у DeepSeek) — такие параметры не предлагать в UI.
+- Статус `deprecated`, если провайдер объявил параметр устаревшим (например, `frequency_penalty`/`presence_penalty` у DeepSeek) — UI визуально помечает такие параметры как `deprecated` по флагу от бэкенда, чтобы пользователь видел это; сам бэкенд `deprecated`-параметры не блокирует.
 
 ### **2.7. Стоимость и ограничения**
 
@@ -456,7 +456,7 @@ type ModelInfo struct {
     ModelID     string // ID модели у провайдера (нормализованный)
     BaseModelID string // базовая модель (Gemini baseModelId и т.п.)
     BaseURL     string
-    Protocol    string // "openai_chat" | "ollama" | "gemini_generate" | ...
+    Protocols   []string // "openai_chat" | "openai_responses" | "ollama" | "gemini_generate" | "anthropic_messages" | ...
 
     // Описание и жизненный цикл
     Name, Description              string
@@ -502,12 +502,13 @@ type ModelInfo struct {
 
 ## **3. Трактовка отсутствия поля**
 
-По умолчанию отсутствие поля → `Unknown` (дальше — проверенная таблица или тестовый запрос, см. [model_capabilities_task.md](model_capabilities_task.md)). Исключения — только там, где провайдер явно задаёт семантику отсутствия или где список заведомо исчерпывающий:
+Единое правило для всех провайдеров: **отсутствие поля или элемента в списке ответа провайдера всегда означает `Unknown`**, а не `Unsupported` (дальше — проверенная таблица `documented` и тестовый запрос `probe`, см. [model_capabilities_task.md](model_capabilities_task.md); если тестирование показывает, что свойство или параметр недоступны, они получают статус `Unsupported` с `Source = probe`).
+
+`Unsupported` на этапе `provider_api` ставится **только при явном отрицании** со стороны API провайдера:
 
 | Провайдер | Правило |
 | --------- | ------- |
-| Ollama | Требуется ≥ v0.35.1. Возможность в списке `capabilities` → `Supported`; список есть, возможности в нём нет → `Unsupported`; `capabilities` отсутствует → `Unknown`. Объект `thinking` в `/api/show`: `values` только `[false]` → `Unsupported`; `[false, true]` или массив уровней → `Supported`; объект `thinking` отсутствует → определять по `capabilities`/`documented`/`Unknown`. |
-| OpenRouter, параметры | Параметр есть в `supported_parameters` → `Supported`. Список непустой, параметра в нём нет → `Unsupported`. Список отсутствует или пуст → `Unknown`. |
-| OpenRouter, reasoning | Объект `reasoning` есть → `Supported`. Объекта нет у обычной модели, при этом `supported_parameters` непустой и не содержит `reasoning`/`include_reasoning` → `Unsupported`. Объекта нет у роутера (`openrouter/auto`, `openrouter/free`) → `Unknown`. |
-| DeepSeek | Необязательные поля (`context_window`, `max_output_tokens` и др.) отсутствуют → `Unknown`. Если `input_modalities` присутствует, отсутствие в нём `image` → `Unsupported`. Возможности, которых нет в `/models`, берутся из `documented`. |
-| Gemini | Поле `thinking` отсутствует → `Unknown`. Метод есть в `supportedGenerationMethods` → `Supported`; список есть, метода в нём нет → `Unsupported`. Остальное — из `documented`, не по имени модели. |
+| Ollama | Требуется ≥ v0.35.1. Возможность есть в списке `capabilities` → `Supported`; отсутствует в списке или `capabilities` отсутствует → `Unknown`. Объект `thinking` в `/api/show`: `values` только `[false]` → `Unsupported`; `[false, true]` или массив уровней → `Supported`; объект `thinking` отсутствует → определять по `capabilities`/`documented`/`probe`/`Unknown`. |
+| OpenRouter | Параметр есть в `supported_parameters`, `image` есть в `architecture.input_modalities` или объект `reasoning` присутствует → `Supported`. Отсутствие параметра/поля в списке или объекте (в том числе у роутеров `openrouter/auto`, `openrouter/free`) → `Unknown` (далее `documented`/`probe`). |
+| DeepSeek | Отсутствие поля или значения в списке (включая `context_window`, `max_output_tokens`, отсутствие `image` в `input_modalities`) → `Unknown`. Недостающие свойства и недоступные возможности (например, `embedding`) уточняются по `documented` и `probe`. |
+| Gemini | Метод есть в `supportedGenerationMethods` → `Supported`; отсутствует в списке или поле `thinking` отсутствует → `Unknown` (далее `documented`/`probe`, не по имени модели). |

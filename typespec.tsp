@@ -79,7 +79,7 @@ namespace MultisAgent {
     max_tokens?: int32 | null;
     stop?: string[] | null;
     seed?: int32 | null;
-    /** `"json"` или JSON-схема. Обязателен для `decision` у не-Ollama провайдеров. */
+    /** `"json"` или JSON-схема (для `contextual` и `oneshot`; для не-Ollama `decision` задаётся в каждом запросе отдельно в `TextDecisionRequest` и не сохраняется в сессии). */
     format?: "json" | Record<unknown> | null;
     /** `true`/`false` или уровень (`"low"`, `"medium"`, `"high"`) — по ThinkingCapabilities модели. Передаётся провайдеру как есть. */
     think?: boolean | string | null;
@@ -161,6 +161,7 @@ namespace MultisAgent {
     /** Допустимые значения и ограничения, если известны. */
     values?: unknown;
     constraints?: Record<unknown>;
+    /** Устаревший параметр: визуализируется в UI как `deprecated`, бэкендом не блокируется. */
     deprecated?: boolean;
   }
 
@@ -191,8 +192,8 @@ namespace MultisAgent {
     model_id: string;
     base_model_id?: string;
     base_url?: string;
-    /** Профиль протокола: "openai_chat" | "ollama" | "gemini_generate" | "openai_responses" | ... */
-    protocol?: string;
+    /** Поддерживаемые профили протокола: "openai_chat", "openai_responses", "ollama", "gemini_generate", "anthropic_messages", ... */
+    protocols?: string[];
 
     name?: string;
     description?: string;
@@ -230,6 +231,10 @@ namespace MultisAgent {
     max_ctx?: int32;
     /** Полные сведения о модели (model_capabilities.md §2.8). */
     model_info: ModelInfo;
+    /** `false`, если провайдер профайла удалён из `.providers` или изменился его `base_url`. */
+    valid: boolean;
+    /** Причина невалидности (присутствует только если `valid == false`). */
+    invalid_reason?: string;
     created_at: utcDateTime;
   }
 
@@ -274,13 +279,13 @@ namespace MultisAgent {
      */
     @minValue(1)
     num_ctx?: int32;
-    /** Только для `contextual`. */
+    /** Только для `contextual` (по умолчанию `50`); для остальных видов не принимается (`400`). */
     @minValue(1)
-    max_steps?: int32 = 50;
-    /** Только для `contextual`, обязателен для него. */
+    max_steps?: int32;
+    /** Только для `contextual`, обязателен для него; для остальных видов не принимается (`400`). */
     workspace?: string;
-    /** Только для `contextual`. */
-    security_mode?: SecurityMode = SecurityMode.default;
+    /** Только для `contextual` (по умолчанию `default`); для остальных видов не принимается (`400`). */
+    security_mode?: SecurityMode;
   }
 
   /** Сообщение в сессию `contextual` или `oneshot`. Ответ — через SSE. */
@@ -322,11 +327,11 @@ namespace MultisAgent {
     images?: string[];
   }
 
-  /** Не-Ollama провайдеры: как oneshot, но `format` обязателен (в запросе или в сессии). */
+  /** Не-Ollama провайдеры: как oneshot, но `format` (JSON-схема) обязателен в каждом запросе и в сессии не сохраняется. */
   model TextDecisionRequest {
     ...GenerationParams;
-    /** Обязателен: `"json"` или JSON-схема. */
-    format: "json" | Record<unknown>;
+    /** Обязательная JSON-схема для данного запроса (в сессии не сохраняется). */
+    format: Record<unknown>;
     content: string;
     images?: string[];
   }
@@ -395,6 +400,7 @@ namespace MultisAgent {
     error: "error",
     done: "done",
     usage: "usage",
+    logprobs: "logprobs",
   }
 
   model ReasoningData {
@@ -430,9 +436,13 @@ namespace MultisAgent {
     context_size?: int32;
   }
 
+  model LogprobsData {
+    logprobs: unknown[];
+  }
+
   model ServerEvent {
     type: ServerEventType;
-    data: ReasoningData | MessageData | ToolCallData | ToolResultData | ErrorData | DoneData | UsageData;
+    data: ReasoningData | MessageData | ToolCallData | ToolResultData | ErrorData | DoneData | UsageData | LogprobsData;
   }
 
   #endregion
@@ -443,13 +453,24 @@ namespace MultisAgent {
   @post
   /**
    * Получает capabilities модели (API провайдера, таблица, тестовые запросы).
-   * 400 — обязательное для вида сессии свойство `unsupported`.
+   * 400 — некорректный запрос/провайдер, дубль Ollama-модели или обязательное свойство `unsupported`.
+   * 404 — модель не найдена у провайдера.
+   * 502/504 — ошибка или таймаут API провайдера на этапе `provider_api`.
    */
   op createSessionProfile(@body body: CreateSessionProfileRequest): {
     @statusCode statusCode: 201;
     @body profile: SessionProfile;
   } | {
     @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 404;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 502;
+    @body error: ErrorResponse;
+  } | {
+    @statusCode statusCode: 504;
     @body error: ErrorResponse;
   };
 
@@ -490,9 +511,9 @@ namespace MultisAgent {
   @route("/session")
   @post
   /**
-   * 400 — недопустимый `num_ctx`.
+   * 400 — недопустимые параметры создания (невалидный профайл, недопустимый `num_ctx` или отсутствует `workspace` для `contextual`).
    * 404 — профиль сессии не найден.
-   * 409 — Ollama: сессия этого вида уже открыта или модель занята другой сессией.
+   * 409 — Ollama: сессия этого вида уже открыта.
    */
   op createSession(@body body: CreateSessionRequest): {
     @statusCode statusCode: 201;
@@ -506,6 +527,13 @@ namespace MultisAgent {
   } | {
     @statusCode statusCode: 409;
     @body error: ErrorResponse;
+  };
+
+  @route("/session")
+  @get
+  op listSessions(): {
+    @statusCode statusCode: 200;
+    @body response: { sessions: Session[] };
   };
 
   @route("/session/{id}")
@@ -598,6 +626,7 @@ namespace MultisAgent {
     @body error: ErrorResponse;
   };
 
+  /** Только `contextual` и `oneshot`; для `decision` и `embedding` — `400`. */
   @route("/session/{id}/stream")
   @get
   op streamSession(@path id: string): {
@@ -605,15 +634,25 @@ namespace MultisAgent {
     @header("Content-Type") contentType: "text/event-stream";
     @body stream: string;
   } | {
+    @statusCode statusCode: 400;
+    @body error: ErrorResponse;
+  } | {
     @statusCode statusCode: 404;
     @body error: ErrorResponse;
   };
 
+  /**
+   * Только `contextual` и `oneshot`; для `decision` и `embedding` — `400`.
+   * Прерывает только текущий запрос, не закрывая сессию (не выгружает модель и не освобождает слот).
+   */
   @route("/session/{id}/stop")
   @post
   op stopSession(@path id: string): {
     @statusCode statusCode: 200;
     @body status: { status: "stopped" };
+  } | {
+    @statusCode statusCode: 400;
+    @body error: ErrorResponse;
   } | {
     @statusCode statusCode: 404;
     @body error: ErrorResponse;
@@ -649,6 +688,10 @@ namespace MultisAgent {
     @body error: ErrorResponse;
   };
 
+  /**
+   * Список доступных `provider/model` для выбора при создании профайла.
+   * Ollama, Gemini, DeepSeek — актуальный список из API провайдера; OpenRouter — только модели из `.providers`.
+   */
   @route("/models")
   @get
   op listModels(): {
