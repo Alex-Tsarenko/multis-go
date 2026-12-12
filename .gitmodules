@@ -1,0 +1,3 @@
+[submodule "pdtech"]
+	path = pdtech
+	url = https://github.com/Alex-Tsarenko/pdtech
