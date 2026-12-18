@@ -31,9 +31,14 @@ Thumbs.db
 # Devin local configuration
 .devin/
 
+# Node.js
+node_modules/
+
 # Build artifacts
-dist/
 build/
+
+# internal/webui/dist намеренно НЕ игнорируется: он встроен в бинарник
+# через go:embed, поэтому собранный фронтенд коммитится вместе с кодом.
 
 # Environment files
 .env

@@ -1,0 +1,81 @@
+import { log } from './log'
+import type {
+  AgentStreamEvent, ModelInfo, ParamSet, Profile, ProviderInfo, Session, Settings,
+} from './types'
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const t0 = performance.now()
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch (e) {
+    log('api', `${method} ${path} → network error`, { error: String(e) })
+    throw e
+  }
+  const ms = Math.round(performance.now() - t0)
+  if (!res.ok) {
+    let msg = `${res.status}`
+    try {
+      const j = await res.json()
+      msg = j.error || msg
+    } catch { /* ignore */ }
+    log('api', `${method} ${path} → ${res.status} (${ms}ms)`, { error: msg })
+    throw new Error(msg)
+  }
+  log('api', `${method} ${path} → ${res.status} (${ms}ms)`)
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  health: () => req<{ status: string }>('GET', '/api/health'),
+  providers: () => req<ProviderInfo[]>('GET', '/api/providers'),
+  profiles: () => req<Profile[]>('GET', '/api/profiles'),
+  createProfile: (p: Partial<Profile>) => req<Profile>('POST', '/api/profiles', p),
+  updateProfile: (id: string, p: Partial<Profile>) => req<Profile>('PUT', `/api/profiles/${id}`, p),
+  deleteProfile: (id: string) => req<{ status: string }>('DELETE', `/api/profiles/${id}`),
+  models: (provider: string) => req<ModelInfo[]>('GET', `/api/providers/${provider}/models`),
+  modelParams: (provider: string, model: string) =>
+    req<ParamSet>('GET', `/api/providers/${provider}/models/${encodeURIComponent(model)}/params`),
+  getKey: (provider: string) =>
+    req<{ provider: string; key_set: boolean; key_preview: string }>('GET', `/api/keys/${provider}`),
+  setKey: (provider: string, key: string) =>
+    req<{ status: string }>('PUT', `/api/keys/${provider}`, { key }),
+  sessions: () => req<Session[]>('GET', '/api/sessions'),
+  createSession: (profileId: string) => req<Session>('POST', '/api/sessions', { profile_id: profileId }),
+  session: (id: string) => req<Session>('GET', `/api/sessions/${id}`),
+  sessionState: (id: string) =>
+    req<{ agent_status: string; pending: { tool_call: { name: string; arguments: string } } | null }>(
+      'GET', `/api/sessions/${id}/state`),
+  deleteSession: (id: string) => req<{ status: string }>('DELETE', `/api/sessions/${id}`),
+  sendMessage: (id: string, content: string) =>
+    req<{ status: string }>('POST', `/api/sessions/${id}/messages`, { content }),
+  confirm: (id: string, approved: boolean) =>
+    req<{ status: string }>('POST', `/api/sessions/${id}/confirm`, { approved }),
+  stop: (id: string) => req<{ status: string }>('POST', `/api/sessions/${id}/stop`),
+  settings: () => req<Settings>('GET', '/api/settings'),
+  saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
+  browseWorkspace: () => req<{ path: string }>('POST', '/api/workspace/browse'),
+}
+
+/** SSE-подписка на события сессии. */
+export function subscribeSession(sessionId: string, onEvent: (ev: AgentStreamEvent) => void): () => void {
+  const es = new EventSource(`/api/sessions/${sessionId}/events`)
+  const types = ['status', 'text', 'tool_call', 'tool_result', 'confirmation', 'final', 'error']
+  const handlers = types.map((t) => {
+    const h = (e: MessageEvent) => {
+      try {
+        onEvent(JSON.parse(e.data) as AgentStreamEvent)
+      } catch { /* ignore */ }
+    }
+    es.addEventListener(t, h)
+    return [t, h] as const
+  })
+  return () => {
+    for (const [t, h] of handlers) es.removeEventListener(t, h)
+    es.close()
+  }
+}
