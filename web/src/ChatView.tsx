@@ -246,9 +246,13 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
     )
   }
   // assistant
+  const errorEvent = msg.events?.filter((e) => e.type === 'error').pop()
   return (
     <div className="msg assistant">
       {msg.content && <div className="bubble">{msg.content}</div>}
+      {msg.status === 'error' && errorEvent && (
+        <div className="error-inline error-msg">{errorEvent.content}</div>
+      )}
       {msg.tool_calls && msg.tool_calls.length > 0 && (
         <details className="steps" open={false}>
           <summary>Вызовы инструментов ({msg.tool_calls.length})</summary>
@@ -268,7 +272,6 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
           </details>
         )
       })()}
-      {msg.status === 'error' && <div className="error-inline">ошибка</div>}
       {msg.status === 'stopped' && <div className="muted small">остановлено</div>}
     </div>
   )

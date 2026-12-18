@@ -66,12 +66,30 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 		return err
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("provider %s: HTTP %d: %s", c.ProviderID, resp.StatusCode, truncate(string(data), 500))
+		return providerError(c.ProviderID, resp.StatusCode, data)
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)
 	}
 	return nil
+}
+
+// providerError формирует читаемую ошибку провайдера,
+// извлекая message из JSON-тела ответа, если оно есть.
+func providerError(providerID string, status int, body []byte) error {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	msg := ""
+	if err := json.Unmarshal(body, &parsed); err == nil {
+		msg = parsed.Error.Message
+	}
+	if msg == "" {
+		msg = truncate(string(body), 300)
+	}
+	return fmt.Errorf("%s: HTTP %d: %s", providerID, status, msg)
 }
 
 func truncate(s string, n int) string {
@@ -231,7 +249,7 @@ func (c *Client) Chat(ctx context.Context, req providers.ChatRequest) (<-chan pr
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("provider %s: HTTP %d: %s", c.ProviderID, resp.StatusCode, truncate(string(b), 500))
+		return nil, providerError(c.ProviderID, resp.StatusCode, b)
 	}
 
 	out := make(chan providers.StreamEvent, 64)

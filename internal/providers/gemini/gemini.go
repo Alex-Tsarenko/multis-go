@@ -53,7 +53,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]providers.ModelInfo, error
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("gemini: HTTP %d: %s", resp.StatusCode, truncate(string(b), 300))
+		return nil, providerError(resp.StatusCode, b)
 	}
 	var out struct {
 		Models []struct {
@@ -207,7 +207,7 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("gemini: HTTP %d: %s", resp.StatusCode, truncate(string(b), 500))
+		return nil, providerError(resp.StatusCode, b)
 	}
 
 	out := make(chan providers.StreamEvent, 64)
@@ -275,6 +275,23 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 		send(providers.StreamEvent{Type: "done"})
 	}()
 	return out, nil
+}
+
+// providerError формирует читаемую ошибку, извлекая message из JSON-тела.
+func providerError(status int, body []byte) error {
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	msg := ""
+	if err := json.Unmarshal(body, &parsed); err == nil {
+		msg = parsed.Error.Message
+	}
+	if msg == "" {
+		msg = truncate(string(body), 300)
+	}
+	return fmt.Errorf("gemini: HTTP %d: %s", status, msg)
 }
 
 func truncate(s string, n int) string {
