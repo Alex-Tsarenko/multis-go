@@ -16,18 +16,14 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "адрес прослушивания")
-	dataDir := flag.String("data", "", "каталог данных (по умолчанию ~/.multis-go)")
 	staticDir := flag.String("static", "", "каталог собранного SPA (по умолчанию — встроенный)")
 	flag.Parse()
 
-	dir := *dataDir
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			log.Fatalf("не удалось определить домашний каталог: %v", err)
-		}
-		dir = filepath.Join(home, ".multis-go")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Fatalf("не удалось определить домашний каталог: %v", err)
 	}
+	dir := filepath.Join(home, ".multis")
 
 	st, err := store.New(dir)
 	if err != nil {
@@ -43,6 +39,6 @@ func main() {
 		srv.SetStaticFS(http.FS(sub))
 	}
 
-	log.Printf("multis-go: http://%s (данные: %s)", *addr, dir)
+	log.Printf("multis-go: http://%s (каталог: %s)", *addr, dir)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }

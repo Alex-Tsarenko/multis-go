@@ -41,16 +41,6 @@ export function SettingsView({ settings, onSaved }: Props) {
     }
   }
 
-  const browse = async () => {
-    log('ui', 'browseWorkspace')
-    try {
-      const r = await api.browseWorkspace()
-      setForm({ ...form, workspace: r.path })
-    } catch (e) {
-      alert((e as Error).message)
-    }
-  }
-
   const saveKey = async (provider: string) => {
     const key = keyInputs[provider]
     if (!key) return
@@ -72,15 +62,6 @@ export function SettingsView({ settings, onSaved }: Props) {
     <div className="settings">
       <h2>Настройки</h2>
 
-      <h3>Рабочая область агента</h3>
-      <div className="inline wide">
-        <input className="mono grow" value={form.workspace}
-          onChange={(e) => setForm({ ...form, workspace: e.target.value })}
-          placeholder="/path/to/project" />
-        <button onClick={browse}>Обзор…</button>
-      </div>
-      <p className="muted small">Агент имеет доступ только к файлам и командам внутри этой папки.</p>
-
       <h3>Лимит шагов агента</h3>
       <input type="number" min="1" max="100" value={form.max_agent_steps || 20}
         onChange={(e) => setForm({ ...form, max_agent_steps: parseInt(e.target.value) || 20 })} />
@@ -101,7 +82,7 @@ export function SettingsView({ settings, onSaved }: Props) {
       </div>
 
       <h3>API-ключи провайдеров</h3>
-      <p className="muted small">Ключи хранятся локально в ~/.multis-go/keys.yaml</p>
+      <p className="muted small">Ключи хранятся локально в ~/.multis/keys.yaml</p>
       {providers.filter((p) => p.needs_key).map((p) => (
         <div key={p.id} className="inline wide key-row">
           <span className="provider-name">{p.id}</span>

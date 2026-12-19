@@ -294,10 +294,14 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
+	workspace := settings.Workspace
+	if workspace == "" {
+		workspace, _ = os.UserHomeDir()
+	}
 	sess := store.Session{
 		ID:        newID(),
 		ProfileID: body.ProfileID,
-		Workspace: settings.Workspace,
+		Workspace: workspace,
 		CreatedAt: time.Now().Format(time.RFC3339),
 	}
 	if err := s.store.SaveSession(sess); err != nil {
@@ -438,6 +442,13 @@ func (s *Server) setSettings(w http.ResponseWriter, r *http.Request) {
 	if err := decodeBody(r, &st); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
+	}
+	if st.Workspace != "" {
+		info, err := os.Stat(st.Workspace)
+		if err != nil || !info.IsDir() {
+			writeError(w, 400, "папка проекта не существует или не является каталогом")
+			return
+		}
 	}
 	if err := s.store.SaveSettings(st); err != nil {
 		writeError(w, 500, err.Error())

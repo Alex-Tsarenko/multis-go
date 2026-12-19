@@ -57,6 +57,18 @@ export default function App() {
     }
   }
 
+  const selectFolder = async () => {
+    if (!settings) return
+    log('ui', 'browseWorkspace')
+    try {
+      const r = await api.browseWorkspace()
+      log('ui', 'saveSettings', { workspace: r.path })
+      setSettings(await api.saveSettings({ ...settings, workspace: r.path }))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   const deleteSession = async (id: string) => {
     log('ui', 'deleteSession', { id })
     try {
@@ -101,6 +113,13 @@ export default function App() {
         )}
       </aside>
       <main className="main">
+        <div className="project-bar">
+          <span className="pf-icon">▸</span>
+          <span className="pf-path" title={settings?.workspace || 'домашний каталог'}>
+            {settings?.workspace || '~'}
+          </span>
+          <button onClick={selectFolder}>Выбрать</button>
+        </div>
         {error && <div className="error-banner" onClick={() => setError('')}>{error}</div>}
         {view === 'chat' && (
           <ChatView
