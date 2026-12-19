@@ -491,10 +491,11 @@ func (s *Server) browseWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "osascript", "-e", `POSIX path of (choose folder with prompt "Выберите рабочую область")`)
+	cmd := exec.CommandContext(ctx, "osascript", "-e", `POSIX path of (choose folder with prompt "Выберите папку проекта")`)
 	out, err := cmd.Output()
 	if err != nil {
-		writeError(w, 400, "выбор папки отменён или недоступен")
+		// Отмена диалога — не ошибка: возвращаем пустой путь.
+		writeJSON(w, 200, map[string]string{"path": ""})
 		return
 	}
 	path := strings.TrimSpace(string(out))

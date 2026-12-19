@@ -14,6 +14,7 @@ export function SettingsView({ settings, onSaved }: Props) {
   const [keys, setKeys] = useState<Record<string, { key_set: boolean; key_preview: string }>>({})
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     setForm(settings)
@@ -36,8 +37,9 @@ export function SettingsView({ settings, onSaved }: Props) {
       onSaved(s)
       setSaved(true)
       setTimeout(() => setSaved(false), 1500)
+      setError('')
     } catch (e) {
-      alert((e as Error).message)
+      setError((e as Error).message)
     }
   }
 
@@ -49,8 +51,10 @@ export function SettingsView({ settings, onSaved }: Props) {
       await api.setKey(provider, key)
       setKeys({ ...keys, [provider]: { key_set: true, key_preview: key.slice(0, 4) + '...' } })
       setKeyInputs({ ...keyInputs, [provider]: '' })
+      setSaved(true)
+      setTimeout(() => setSaved(false), 1500)
     } catch (e) {
-      alert((e as Error).message)
+      setError((e as Error).message)
     }
   }
 
@@ -61,6 +65,12 @@ export function SettingsView({ settings, onSaved }: Props) {
   return (
     <div className="settings">
       <h2>Настройки</h2>
+      {error && (
+        <div className="inline-error" role="alert">
+          {error}
+          <button aria-label="Закрыть сообщение об ошибке" onClick={() => setError('')}>×</button>
+        </div>
+      )}
 
       <h3>Лимит шагов агента</h3>
       <input type="number" min="1" max="100" value={form.max_agent_steps || 20}
@@ -69,10 +79,12 @@ export function SettingsView({ settings, onSaved }: Props) {
       <h3>Фильтры отображения</h3>
       <div className="filters">
         {([
-          ['reasoning', 'Рассуждения и текст модели'],
+          ['reasoning', 'Рассуждения'],
+          ['model_text', 'Текст модели'],
           ['tool_calls', 'Вызовы инструментов'],
           ['tool_results', 'Результаты инструментов'],
           ['confirmations', 'Запросы подтверждения'],
+          ['errors', 'Ошибки'],
         ] as const).map(([k, label]) => (
           <label key={k} className="checkbox">
             <input type="checkbox" checked={f[k]} onChange={(e) => setFilter(k, e.target.checked)} />
@@ -93,12 +105,12 @@ export function SettingsView({ settings, onSaved }: Props) {
             value={keyInputs[p.id] ?? ''}
             onChange={(e) => setKeyInputs({ ...keyInputs, [p.id]: e.target.value })}
           />
-          <button onClick={() => saveKey(p.id)} disabled={!keyInputs[p.id]}>Сохранить</button>
+          <button onClick={() => saveKey(p.id)} disabled={!keyInputs[p.id]} aria-label={`Сохранить ключ ${p.id}`}>Сохранить</button>
         </div>
       ))}
 
       <div className="form-actions">
-        <button className="primary" onClick={save}>Сохранить настройки</button>
+        <button className="primary" onClick={save} aria-label="Сохранить настройки">Сохранить настройки</button>
         {saved && <span className="ok">✓ сохранено</span>}
       </div>
     </div>

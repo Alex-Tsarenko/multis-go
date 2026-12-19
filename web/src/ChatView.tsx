@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, subscribeSession } from './api'
 import { log } from './log'
-import type { AgentStreamEvent, HistoryMessage, Profile, Session, Settings } from './types'
+import type { AgentEvent, AgentStreamEvent, HistoryMessage, Profile, Session, Settings } from './types'
 
 interface Props {
   session: Session | null
   profile: Profile | undefined
+  hasProfiles: boolean
   settings: Settings | null
   onSessionUpdate: (s: Session) => void
   onError: (msg: string) => void
@@ -17,25 +18,65 @@ interface LiveEvent {
   data?: unknown
 }
 
-export function ChatView({ session, profile, settings, onSessionUpdate, onError }: Props) {
+interface PendingConfirm {
+  name: string
+  args: string
+  reason: string
+}
+
+// Маппинг типов событий на фильтры отображения.
+const FILTER_BY_TYPE: Record<string, keyof NonNullable<Settings['display_filters']>> = {
+  text: 'model_text',
+  final: 'model_text',
+  reasoning: 'reasoning',
+  tool_call: 'tool_calls',
+  tool_result: 'tool_results',
+  confirmation: 'confirmations',
+  error: 'errors',
+}
+
+const STATUS_LABELS: Record<string, string> = {
+  idle: 'ожидание',
+  running: 'выполняется',
+  'step1': 'выполняется',
+  waiting_confirm: 'ожидает подтверждения',
+  done: 'завершено',
+  error: 'ошибка',
+  stopped: 'остановлено',
+}
+
+const EV_LABELS: Record<string, string> = {
+  text: 'текст',
+  reasoning: 'рассуждение',
+  tool_call: 'инструмент',
+  tool_result: 'результат',
+  confirmation: 'подтверждение',
+  final: 'ответ',
+  error: 'ошибка',
+}
+
+function statusLabel(s: string): string {
+  if (s.startsWith('step')) return 'выполняется'
+  return STATUS_LABELS[s] ?? s
+}
+
+export function ChatView({ session, profile, hasProfiles, settings, onSessionUpdate, onError }: Props) {
   const [messages, setMessages] = useState<HistoryMessage[]>([])
   const [live, setLive] = useState<LiveEvent[]>([])
   const [input, setInput] = useState('')
   const [agentStatus, setAgentStatus] = useState('idle')
-  const [pendingConfirm, setPendingConfirm] = useState<{ name: string; args: string } | null>(null)
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
+  const [showScrollBtn, setShowScrollBtn] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const messagesRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<string | null>(null)
+  const stickBottom = useRef(true)
 
   const filters = settings?.display_filters
   const showEvent = useCallback((type: string): boolean => {
     if (!filters) return true
-    switch (type) {
-      case 'reasoning': case 'text': return filters.reasoning
-      case 'tool_call': return filters.tool_calls
-      case 'tool_result': return filters.tool_results
-      case 'confirmation': return filters.confirmations
-      default: return true
-    }
+    const key = FILTER_BY_TYPE[type]
+    return key ? filters[key] !== false : true
   }, [filters])
 
   // Загрузка истории и SSE-подписка при смене сессии.
@@ -52,12 +93,18 @@ export function ChatView({ session, profile, settings, onSessionUpdate, onError 
     setLive([])
     setPendingConfirm(null)
     setAgentStatus('idle')
+    stickBottom.current = true
+    setShowScrollBtn(false)
     // Восстановить состояние агента (например, после перезагрузки страницы).
     api.sessionState(session.id).then((st) => {
       if (sessionIdRef.current !== session.id) return
       setAgentStatus(st.agent_status)
       if (st.pending) {
-        setPendingConfirm({ name: st.pending.tool_call.name, args: st.pending.tool_call.arguments })
+        setPendingConfirm({
+          name: st.pending.tool_call.name,
+          args: st.pending.tool_call.arguments,
+          reason: st.pending.reason ?? 'Действие может быть потенциально опасным',
+        })
       }
     }).catch(() => {})
 
@@ -79,9 +126,26 @@ export function ChatView({ session, profile, settings, onSessionUpdate, onError 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id])
 
+  // Автопрокрутка — только если пользователь и так у нижнего края.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (stickBottom.current) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
   }, [messages, live])
+
+  const onMessagesScroll = () => {
+    const el = messagesRef.current
+    if (!el) return
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    stickBottom.current = nearBottom
+    setShowScrollBtn(!nearBottom)
+  }
+
+  const scrollToBottom = () => {
+    stickBottom.current = true
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    setShowScrollBtn(false)
+  }
 
   function handleEvent(ev: AgentStreamEvent, reload: () => Promise<void>) {
     switch (ev.type) {
@@ -117,10 +181,11 @@ export function ChatView({ session, profile, settings, onSessionUpdate, onError 
         setLive((prev) => [...prev, { type: 'tool_result', content: ev.content ?? '' }])
         break
       case 'confirmation': {
-        const d = ev.data as { tool_call?: { name: string; arguments: string } } | undefined
+        const d = ev.data as { tool_call?: { name: string; arguments: string }; reason?: string } | undefined
         setPendingConfirm({
           name: d?.tool_call?.name ?? 'action',
           args: d?.tool_call?.arguments ?? '',
+          reason: d?.reason ?? 'Действие может быть потенциально опасным',
         })
         setLive((prev) => [...prev, { type: 'confirmation', content: ev.content ?? '' }])
         break
@@ -177,7 +242,7 @@ export function ChatView({ session, profile, settings, onSessionUpdate, onError 
     return (
       <div className="empty">
         <p>Выберите сессию или создайте новую.</p>
-        {!profile && <p>Сначала создайте профиль модели во вкладке «Профили».</p>}
+        {!hasProfiles && <p>Сначала создайте профиль модели во вкладке «Профили».</p>}
       </div>
     )
   }
@@ -189,32 +254,36 @@ export function ChatView({ session, profile, settings, onSessionUpdate, onError 
   return (
     <div className="chat">
       <div className="chat-header">
-        <span>Сессия {session.id.slice(-8)}</span>
-        <span className="muted">{profile ? `${profile.name} · ${profile.provider}/${profile.model}` : ''}</span>
-        <span className="muted">{session.workspace}</span>
-        {running && <button className="danger" onClick={stop}>■ Стоп</button>}
+        <div className="chat-title">
+          <span className="chat-name">Сессия …{session.id.slice(-8)}</span>
+          <span className={`status-badge st-${agentStatus === 'waiting_confirm' ? 'waiting' : agentStatus}`}>
+            {statusLabel(agentStatus)}
+          </span>
+        </div>
+        <div className="chat-meta muted">
+          {profile ? `${profile.name} · ${profile.provider}/${profile.model}` : ''}
+          {session.workspace && <span className="chat-ws" title={session.workspace}> · {session.workspace}</span>}
+        </div>
+        {running && (
+          <button className="danger chat-stop" onClick={stop} aria-label="Остановить агента">■ Стоп</button>
+        )}
       </div>
 
-      <div className="messages">
+      <div className="messages" ref={messagesRef} onScroll={onMessagesScroll}>
         {messages.map((m, i) => (
           <MessageBlock key={i} msg={m} showEvent={showEvent} />
         ))}
-        {live.filter((e) => showEvent(e.type === 'text' ? 'reasoning' : e.type)).map((e, i) => (
-          <div key={`live-${i}`} className={`live-event ev-${e.type}`}>
-            <EventContent ev={e} />
-          </div>
+        {live.filter((e) => showEvent(e.type)).map((e, i) => (
+          <EventRow key={`live-${i}`} ev={e} live />
         ))}
         {waiting && pendingConfirm && (
-          <div className="confirm-box">
-            <div><strong>Требуется подтверждение:</strong> {pendingConfirm.name}({pendingConfirm.args})</div>
-            <div className="confirm-actions">
-              <button className="primary" onClick={() => confirm(true)}>Подтвердить</button>
-              <button className="danger" onClick={() => confirm(false)}>Отклонить</button>
-            </div>
-          </div>
+          <ConfirmCard pending={pendingConfirm} onConfirm={confirm} />
         )}
         <div ref={bottomRef} />
       </div>
+      {showScrollBtn && (
+        <button className="scroll-bottom" onClick={scrollToBottom} aria-label="Прокрутить вниз">↓</button>
+      )}
 
       <div className="composer">
         <textarea
@@ -224,8 +293,79 @@ export function ChatView({ session, profile, settings, onSessionUpdate, onError 
           placeholder="Сообщение… (Enter — отправить, Shift+Enter — новая строка)"
           disabled={busy}
           rows={2}
+          aria-label="Сообщение"
         />
-        <button className="primary" onClick={send} disabled={!input.trim() || busy}>Отправить</button>
+        <button className="primary" onClick={send} disabled={!input.trim() || busy} aria-label="Отправить сообщение">
+          Отправить
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// formatArgs делает JSON-аргументы читаемыми (pretty print).
+function formatArgs(args: string): string {
+  try {
+    return JSON.stringify(JSON.parse(args), null, 2)
+  } catch {
+    return args
+  }
+}
+
+// EventRow — единый ряд события агента (и live, и из истории).
+function EventRow({ ev, live = false }: { ev: LiveEvent | AgentEvent | { type: string; content: string; data?: unknown }; live?: boolean }) {
+  const label = EV_LABELS[ev.type] ?? ev.type
+  return (
+    <div className={`ev-row ev-${ev.type}${live ? ' live' : ''}`}>
+      <span className="ev-tag">{label}</span>
+      <div className="ev-body">
+        <EventContent ev={ev} />
+      </div>
+    </div>
+  )
+}
+
+function EventContent({ ev }: { ev: { type: string; content: string; data?: unknown } }) {
+  switch (ev.type) {
+    case 'text': case 'final': case 'reasoning':
+      return <span className="stream-text">{ev.content}</span>
+    case 'tool_call': {
+      const d = ev.data as { name?: string; args?: string } | undefined
+      const name = d?.name ?? ev.content.split('(')[0]
+      const args = d?.args ?? ''
+      return (
+        <span className="ev-inline mono">
+          {name}
+          {args && <code className="ev-args">{args}</code>}
+        </span>
+      )
+    }
+    case 'tool_result':
+      return <span className="ev-result">{ev.content}</span>
+    case 'confirmation':
+      return <span className="ev-warn">{ev.content}</span>
+    case 'error':
+      return <span className="ev-error">{ev.content}</span>
+    case 'status':
+      return null
+    default:
+      return <span className="muted">{ev.content}</span>
+  }
+}
+
+function ConfirmCard({ pending, onConfirm }: {
+  pending: PendingConfirm
+  onConfirm: (approved: boolean) => void
+}) {
+  return (
+    <div className="confirm-box" role="alertdialog" aria-label="Требуется подтверждение действия">
+      <div className="confirm-title">Требуется подтверждение</div>
+      <div className="confirm-tool mono">{pending.name}</div>
+      {pending.args && <pre className="confirm-args">{formatArgs(pending.args)}</pre>}
+      <div className="muted small">{pending.reason}</div>
+      <div className="confirm-actions">
+        <button className="primary" onClick={() => onConfirm(true)}>Подтвердить действие</button>
+        <button className="danger" onClick={() => onConfirm(false)}>Отклонить</button>
       </div>
     </div>
   )
@@ -239,7 +379,11 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
     return (
       <div className="msg tool">
         <div className="bubble mono small">
-          <strong>🔧 {msg.name}</strong> {msg.status === 'error' ? '(ошибка)' : ''}
+          <div className="tool-head">
+            <span className="ev-tag ev-tool_call">tool</span>
+            <strong>{msg.name}</strong>
+            {msg.status === 'error' && <span className="tag tag-warn">ошибка</span>}
+          </div>
           <pre>{msg.content.length > 2000 ? msg.content.slice(0, 2000) + '…' : msg.content}</pre>
         </div>
       </div>
@@ -251,13 +395,15 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
     <div className="msg assistant">
       {msg.content && <div className="bubble">{msg.content}</div>}
       {msg.status === 'error' && errorEvent && (
-        <div className="error-inline error-msg">{errorEvent.content}</div>
+        <div className="error-msg">{errorEvent.content}</div>
       )}
       {msg.tool_calls && msg.tool_calls.length > 0 && (
         <details className="steps" open={false}>
           <summary>Вызовы инструментов ({msg.tool_calls.length})</summary>
           {msg.tool_calls.map((tc, i) => (
-            <div key={i} className="step mono small">→ {tc.name}({tc.arguments})</div>
+            <div key={i} className="step mono small">
+              <EventContent ev={{ type: 'tool_call', content: '', data: { name: tc.name, args: tc.arguments } }} />
+            </div>
           ))}
         </details>
       )}
@@ -265,9 +411,9 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
         const evs = (msg.events ?? []).filter((e) => e.type !== 'status' && showEvent(e.type))
         return evs.length > 0 && (
           <details className="steps">
-            <summary>Ход рассуждений ({evs.length})</summary>
+            <summary>События запуска ({evs.length})</summary>
             {evs.map((e, i) => (
-              <div key={i} className={`step ev-${e.type} mono small`}><EventContent ev={{ type: e.type, content: e.content }} /></div>
+              <EventRow key={i} ev={e} />
             ))}
           </details>
         )
@@ -275,25 +421,4 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
       {msg.status === 'stopped' && <div className="muted small">остановлено</div>}
     </div>
   )
-}
-
-function EventContent({ ev }: { ev: LiveEvent | { type: string; content: string } }) {
-  switch (ev.type) {
-    case 'text': case 'final':
-      return <span className="stream-text">{ev.content}</span>
-    case 'tool_call': {
-      const d = (ev as LiveEvent).data as { name?: string; args?: string } | undefined
-      return <span>⚙ {d?.name ?? ''} {d?.args ?? ev.content}</span>
-    }
-    case 'tool_result':
-      return <span className="muted">↳ {ev.content}</span>
-    case 'confirmation':
-      return <span className="warn">⏸ {ev.content}</span>
-    case 'error':
-      return <span className="error-inline">✕ {ev.content}</span>
-    case 'status':
-      return null
-    default:
-      return <span className="muted">{ev.content}</span>
-  }
 }

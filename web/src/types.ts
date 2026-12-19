@@ -75,6 +75,8 @@ export interface Settings {
     tool_calls: boolean
     tool_results: boolean
     confirmations: boolean
+    model_text: boolean
+    errors: boolean
   }
   max_agent_steps: number
 }

@@ -52,12 +52,14 @@ type DisplayFilters struct {
 	ToolCalls     bool `yaml:"tool_calls" json:"tool_calls"`
 	ToolResults   bool `yaml:"tool_results" json:"tool_results"`
 	Confirmations bool `yaml:"confirmations" json:"confirmations"`
+	ModelText     bool `yaml:"model_text" json:"model_text"`
+	Errors        bool `yaml:"errors" json:"errors"`
 }
 
 // DefaultSettings — настройки по умолчанию.
 func DefaultSettings() Settings {
 	return Settings{
-		DisplayFilters: DisplayFilters{Reasoning: true, ToolCalls: true, ToolResults: true, Confirmations: true},
+		DisplayFilters: DisplayFilters{Reasoning: true, ToolCalls: true, ToolResults: true, Confirmations: true, ModelText: true, Errors: true},
 		MaxAgentSteps:  20,
 	}
 }

@@ -48,7 +48,7 @@ export const api = {
   createSession: (profileId: string) => req<Session>('POST', '/api/sessions', { profile_id: profileId }),
   session: (id: string) => req<Session>('GET', `/api/sessions/${id}`),
   sessionState: (id: string) =>
-    req<{ agent_status: string; pending: { tool_call: { name: string; arguments: string } } | null }>(
+    req<{ agent_status: string; pending: { tool_call: { name: string; arguments: string }; reason?: string } | null }>(
       'GET', `/api/sessions/${id}/state`),
   deleteSession: (id: string) => req<{ status: string }>('DELETE', `/api/sessions/${id}`),
   sendMessage: (id: string, content: string) =>
