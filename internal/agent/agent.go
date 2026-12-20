@@ -157,14 +157,12 @@ func (m *Manager) Submit(sessionID, content string) error {
 	r.status = StatusRunning
 	r.mu.Unlock()
 
-	sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: content})
-	if err := m.store.SaveSession(sess); err != nil {
-		return err
-	}
 	m.emit(sessionID, Event{Type: "status", Content: "running"})
 
 	pvdr, err := m.newProvider(profile.Provider)
 	if err != nil {
+		sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: content})
+		m.saveSession(sess)
 		m.failRun(sessionID, sess, fmt.Errorf("провайдер %s: %w", profile.Provider, err))
 		return err
 	}
@@ -174,7 +172,7 @@ func (m *Manager) Submit(sessionID, content string) error {
 	r.cancel = cancel
 	r.mu.Unlock()
 
-	go m.runLoop(runCtx, sessionID, sess, profile, pvdr)
+	go m.runLoop(runCtx, sessionID, sess, content, profile, pvdr)
 	return nil
 }
 
@@ -278,8 +276,12 @@ func (m *Manager) failRun(sessionID string, sess store.Session, err error) {
 	m.saveAssistant(&sess, "", "error")
 }
 
-// runLoop — основной цикл ReAct.
-func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, profile store.AgentProfile, pvdr providers.Provider) {
+// runLoop — основной цикл ReAct. prompt — сообщение пользователя,
+// запускающее этот цикл; добавляется в историю до любого обращения к провайдеру.
+func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, prompt string, profile store.AgentProfile, pvdr providers.Provider) {
+	sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: prompt})
+	m.saveSession(sess)
+
 	ws, err := workspace.New(sess.Workspace)
 	if err != nil {
 		m.failRun(sessionID, sess, err)
