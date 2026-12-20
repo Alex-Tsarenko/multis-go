@@ -3,7 +3,7 @@
 ## Термины и парадигма
 
 - **Агент** — агентская сессия: персистентный экземпляр работы, включающий профиль агента, рабочую область, историю диалога и runtime (статус, SSE-подписчики, ожидающие подтверждения). В коде — `Session` (`/api/sessions`, `history/<id>.json`). Один агент может выполнять много запусков.
-- **Профиль агента (AgentProfile)** — конфигурация агента: провайдер, модель, параметры LLM, system prompt, включённые инструменты. В коде сейчас — `Profile` (`/api/profiles`, `profiles.json`); целевое имя — `AgentProfile` (`/api/agent_profiles`).
+- **Профиль агента (AgentProfile)** — конфигурация агента: провайдер, модель, параметры LLM, system prompt, включённые инструменты. В коде — `AgentProfile` (`/api/agent_profiles`, `profiles.json`).
 - **Запуск** — один ReAct-цикл внутри сессии агента: от user-сообщения до `done`/`error`/`stopped`.
 - **Событие** — атомарное событие запуска (`text`, `tool_call`, `tool_result`, `confirmation`, `final`, `error`, `status`).
 
@@ -40,7 +40,7 @@
 cmd/server/          — точка входа, инициализация, запуск HTTP-сервера
 internal/
   store/             — модели данных и файловое хранилище (~/.multis, JSON):
-                       AgentProfile (в коде Profile), APIKey, Settings, Session/Message
+                       AgentProfile, APIKey, Settings, Session/Message
   providers/         — интерфейс Provider и адаптеры провайдеров
     provider.go      — интерфейс, общие типы (Message, ToolSpec, ToolCall, StreamEvent)
     ollama/          — /api/chat, /api/tags, capabilities модели
@@ -126,7 +126,7 @@ REST + SSE, без аутентификации; сервер слушает т�
 |---------------------|---------------------------------------------|--------------------------------------------------------|
 | GET                 | `/api/health`                               | Проверка живости                                       |
 | GET                 | `/api/providers`                            | Список поддерживаемых провайдеров                      |
-| GET/POST/PUT/DELETE | `/api/profiles[/{id}]`                      | CRUD профилей агентов (цель: `/api/agent_profiles`)    |
+| GET/POST/PUT/DELETE | `/api/agent_profiles[/{id}]`                | CRUD профилей агентов                                  |
 | GET                 | `/api/providers/{id}/models`                | Список моделей провайдера                              |
 | GET                 | `/api/providers/{id}/models/{model}/params` | Поддерживаемые параметры                               |
 | GET/PUT             | `/api/keys/{provider}`                      | API-ключи                                              |
@@ -142,7 +142,7 @@ REST + SSE, без аутентификации; сервер слушает т�
 
 ## Модель данных
 
-### AgentProfile (`profiles.json`; в коде — `Profile`, `/api/profiles`)
+### AgentProfile (`profiles.json`)
 
 ```json
 [

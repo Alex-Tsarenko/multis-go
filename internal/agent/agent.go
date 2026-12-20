@@ -139,7 +139,7 @@ func (m *Manager) Submit(sessionID, content string) error {
 	if err != nil {
 		return fmt.Errorf("сессия не найдена: %w", err)
 	}
-	profile, err := m.store.GetProfile(sess.ProfileID)
+	profile, err := m.store.GetAgentProfile(sess.AgentProfileID)
 	if err != nil {
 		return fmt.Errorf("профиль не найден: %w", err)
 	}
@@ -279,7 +279,7 @@ func (m *Manager) failRun(sessionID string, sess store.Session, err error) {
 }
 
 // runLoop — основной цикл ReAct.
-func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, profile store.Profile, pvdr providers.Provider) {
+func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, profile store.AgentProfile, pvdr providers.Provider) {
 	ws, err := workspace.New(sess.Workspace)
 	if err != nil {
 		m.failRun(sessionID, sess, err)
@@ -574,7 +574,7 @@ func parseJSONToolCalls(text string) ([]providers.ToolCall, string) {
 
 // toProviderMessages конвертирует историю сессии в сообщения для провайдера.
 // В JSON-fallback режиме (nativeTools=false) tool-сообщения передаются как user.
-func (m *Manager) toProviderMessages(sess *store.Session, profile store.Profile, nativeTools bool) []providers.Message {
+func (m *Manager) toProviderMessages(sess *store.Session, profile store.AgentProfile, nativeTools bool) []providers.Message {
 	out := make([]providers.Message, 0, len(sess.Messages)+len(profile.Params.Messages))
 	for _, pm := range profile.Params.Messages {
 		out = append(out, providers.Message{Role: pm.Role, Content: pm.Content})

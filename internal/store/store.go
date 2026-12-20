@@ -13,18 +13,18 @@ import (
 	"multis-go/internal/providers"
 )
 
-// Profile — профиль модели: провайдер + модель + параметры.
-type Profile struct {
-	ID       string        `yaml:"id" json:"id"`
-	Name     string        `yaml:"name" json:"name"`
-	Provider string        `yaml:"provider" json:"provider"`
-	Model    string        `yaml:"model" json:"model"`
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Params   ProfileParams `yaml:"params" json:"params"`
+// AgentProfile — профиль модели: провайдер + модель + параметры.
+type AgentProfile struct {
+	ID       string             `yaml:"id" json:"id"`
+	Name     string             `yaml:"name" json:"name"`
+	Provider string             `yaml:"provider" json:"provider"`
+	Model    string             `yaml:"model" json:"model"`
+	Enabled  bool               `yaml:"enabled" json:"enabled"`
+	Params   AgentProfileParams `yaml:"params" json:"params"`
 }
 
-// ProfileParams — параметры профиля, передаваемые LLM.
-type ProfileParams struct {
+// AgentProfileParams — параметры профиля, передаваемые LLM.
+type AgentProfileParams struct {
 	SystemPrompt    string              `yaml:"system_prompt,omitempty" json:"system_prompt"`
 	Messages        []providers.Message `yaml:"messages,omitempty" json:"messages"`
 	Temperature     float64             `yaml:"temperature,omitempty" json:"temperature"`
@@ -73,11 +73,11 @@ type Message struct {
 
 // Session — сессия диалога.
 type Session struct {
-	ID        string           `yaml:"id" json:"id"`
-	ProfileID string           `yaml:"profile_id" json:"profile_id"`
-	Workspace string           `yaml:"workspace" json:"workspace"`
-	CreatedAt string           `yaml:"created_at" json:"created_at"`
-	Messages  []HistoryMessage `yaml:"messages" json:"messages"`
+	ID             string           `yaml:"id" json:"id"`
+	AgentProfileID string           `yaml:"profile_id" json:"profile_id"`
+	Workspace      string           `yaml:"workspace" json:"workspace"`
+	CreatedAt      string           `yaml:"created_at" json:"created_at"`
+	Messages       []HistoryMessage `yaml:"messages" json:"messages"`
 }
 
 // HistoryMessage — сообщение в истории сессии.
@@ -160,47 +160,47 @@ func (s *Store) saveData(base string, v any) error {
 	return nil
 }
 
-// --- Profiles ---
+// --- AgentProfiles ---
 
-func (s *Store) ProfilesPath() string { return s.path("profiles.json") }
+func (s *Store) AgentProfilesPath() string { return s.path("profiles.json") }
 
-// LoadProfiles читает список профилей.
-func (s *Store) LoadProfiles() ([]Profile, error) {
-	profiles := []Profile{}
+// LoadAgentProfiles читает список профилей.
+func (s *Store) LoadAgentProfiles() ([]AgentProfile, error) {
+	profiles := []AgentProfile{}
 	if err := s.loadData("profiles", &profiles); err != nil {
 		return nil, err
 	}
 	return profiles, nil
 }
 
-// SaveProfiles сохраняет список профилей.
-func (s *Store) SaveProfiles(profiles []Profile) error {
+// SaveAgentProfiles сохраняет список профилей.
+func (s *Store) SaveAgentProfiles(profiles []AgentProfile) error {
 	return s.saveData("profiles", profiles)
 }
 
-// UpsertProfile добавляет или обновляет профиль по ID и сохраняет.
-func (s *Store) UpsertProfile(p Profile) error {
+// UpsertAgentProfile добавляет или обновляет профиль по ID и сохраняет.
+func (s *Store) UpsertAgentProfile(p AgentProfile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	profiles, err := s.LoadProfiles()
+	profiles, err := s.LoadAgentProfiles()
 	if err != nil {
 		return err
 	}
 	for i := range profiles {
 		if profiles[i].ID == p.ID {
 			profiles[i] = p
-			return s.SaveProfiles(profiles)
+			return s.SaveAgentProfiles(profiles)
 		}
 	}
 	profiles = append(profiles, p)
-	return s.SaveProfiles(profiles)
+	return s.SaveAgentProfiles(profiles)
 }
 
-// DeleteProfile удаляет профиль по ID.
-func (s *Store) DeleteProfile(id string) error {
+// DeleteAgentProfile удаляет профиль по ID.
+func (s *Store) DeleteAgentProfile(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	profiles, err := s.LoadProfiles()
+	profiles, err := s.LoadAgentProfiles()
 	if err != nil {
 		return err
 	}
@@ -210,21 +210,21 @@ func (s *Store) DeleteProfile(id string) error {
 			out = append(out, p)
 		}
 	}
-	return s.SaveProfiles(out)
+	return s.SaveAgentProfiles(out)
 }
 
-// GetProfile возвращает профиль по ID.
-func (s *Store) GetProfile(id string) (Profile, error) {
-	profiles, err := s.LoadProfiles()
+// GetAgentProfile возвращает профиль по ID.
+func (s *Store) GetAgentProfile(id string) (AgentProfile, error) {
+	profiles, err := s.LoadAgentProfiles()
 	if err != nil {
-		return Profile{}, err
+		return AgentProfile{}, err
 	}
 	for _, p := range profiles {
 		if p.ID == id {
 			return p, nil
 		}
 	}
-	return Profile{}, fmt.Errorf("profile %q not found", id)
+	return AgentProfile{}, fmt.Errorf("profile %q not found", id)
 }
 
 // --- API keys ---

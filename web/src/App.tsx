@@ -1,36 +1,36 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { log } from './log'
-import type { Profile, Session, Settings } from './types'
+import type { AgentProfile, Session, Settings } from './types'
 import { ChatView } from './ChatView'
-import { ProfilesView } from './ProfilesView'
+import { AgentProfilesView } from './AgentProfilesView'
 import { SettingsView } from './SettingsView'
 
-type View = 'chat' | 'profiles' | 'settings'
+type View = 'chat' | 'agent_profiles' | 'settings'
 
 export default function App() {
   const [view, setView] = useState<View>('chat')
-  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [agentProfiles, setAgentProfiles] = useState<AgentProfile[]>([])
   const [sessions, setSessions] = useState<Session[]>([])
   const [current, setCurrent] = useState<Session | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
   const [showNewSession, setShowNewSession] = useState(false)
-  const [pickedProfile, setPickedProfile] = useState('')
+  const [pickedAgentProfile, setPickedAgentProfile] = useState('')
 
-  const refreshProfiles = useCallback(() => {
-    api.profiles().then((p) => setProfiles(p ?? [])).catch((e) => setError(e.message))
+  const refreshAgentProfiles = useCallback(() => {
+    api.agentProfiles().then((p) => setAgentProfiles(p ?? [])).catch((e) => setError(e.message))
   }, [])
   const refreshSessions = useCallback(() => {
     api.sessions().then((s) => setSessions(s ?? [])).catch((e) => setError(e.message))
   }, [])
 
   useEffect(() => {
-    refreshProfiles()
+    refreshAgentProfiles()
     refreshSessions()
     api.settings().then(setSettings).catch(() => {})
-  }, [refreshProfiles, refreshSessions])
+  }, [refreshAgentProfiles, refreshSessions])
 
   const openSession = async (id: string) => {
     log('ui', 'openSession', { id })
@@ -42,12 +42,12 @@ export default function App() {
     }
   }
 
-  const newSession = async (profileId: string) => {
-    if (creating || !profileId) return
-    log('ui', 'newSession', { profileId })
+  const newAgent = async (agentProfileId: string) => {
+    if (creating || !agentProfileId) return
+    log('ui', 'newAgent', { agentProfileId })
     setCreating(true)
     try {
-      const s = await api.createSession(profileId)
+      const s = await api.createSession(agentProfileId)
       await refreshSessions()
       setCurrent(s)
       setView('chat')
@@ -83,7 +83,7 @@ export default function App() {
     }
   }
 
-  const enabledProfiles = profiles.filter((p) => p.enabled)
+  const enabledAgentProfiles = agentProfiles.filter((p) => p.enabled)
 
   return (
     <div className="app">
@@ -93,8 +93,8 @@ export default function App() {
           <button className={view === 'chat' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'chat' }); setView('chat') }}>
             <span className="nav-ico" aria-hidden="true">▤</span><span className="nav-label">Чат</span>
           </button>
-          <button className={view === 'profiles' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'profiles' }); setView('profiles'); refreshProfiles() }}>
-            <span className="nav-ico" aria-hidden="true">◈</span><span className="nav-label">Профили</span>
+          <button className={view === 'agent_profiles' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'agent_profiles' }); setView('agent_profiles'); refreshAgentProfiles() }}>
+            <span className="nav-ico" aria-hidden="true">◈</span><span className="nav-label">Профили агентов</span>
           </button>
           <button className={view === 'settings' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'settings' }); setView('settings') }}>
             <span className="nav-ico" aria-hidden="true">⚙</span><span className="nav-label">Настройки</span>
@@ -102,17 +102,17 @@ export default function App() {
         </nav>
         {view === 'chat' && (
           <div className="sessions">
-            <div className="section-title">Сессии</div>
-            <button className="primary new-session-btn" onClick={() => { setPickedProfile(''); setShowNewSession(true) }}>
-              + Новая сессия
+            <div className="section-title">Агенты</div>
+            <button className="primary new-session-btn" onClick={() => { setPickedAgentProfile(''); setShowNewSession(true) }}>
+              + Новый агент
             </button>
             {sessions.length === 0 && (
-              <div className="empty-state small">Нет сессий</div>
+              <div className="empty-state small">Нет агентов</div>
             )}
             {sessions.map((s) => (
               <div key={s.id} className={`session-item ${current?.id === s.id ? 'active' : ''}`}>
-                <span onClick={() => openSession(s.id)} title={s.workspace}>{s.id.slice(-6)} · {profileName(profiles, s.profile_id)}</span>
-                <button className="danger" onClick={() => deleteSession(s.id)} aria-label={`Удалить сессию ${s.id.slice(-6)}`}>×</button>
+                <span onClick={() => openSession(s.id)} title={s.workspace}>{s.id.slice(-6)} · {agentProfileName(agentProfiles, s.profile_id)}</span>
+                <button className="danger" onClick={() => deleteSession(s.id)} aria-label={`Удалить агента ${s.id.slice(-6)}`}>×</button>
               </div>
             ))}
           </div>
@@ -129,14 +129,14 @@ export default function App() {
         {view === 'chat' && (
           <ChatView
             session={current}
-            profile={profiles.find((p) => p.id === current?.profile_id)}
-            hasProfiles={enabledProfiles.length > 0}
+            agentProfile={agentProfiles.find((p) => p.id === current?.profile_id)}
+            hasAgentProfiles={enabledAgentProfiles.length > 0}
             settings={settings}
             onSessionUpdate={(s) => { setCurrent(s); refreshSessions() }}
             onError={setError}
           />
         )}
-        {view === 'profiles' && <ProfilesView profiles={profiles} onChanged={refreshProfiles} />}
+        {view === 'agent_profiles' && <AgentProfilesView agentProfiles={agentProfiles} onChanged={refreshAgentProfiles} />}
         {view === 'settings' && settings && (
           <SettingsView settings={settings} onSaved={(s) => setSettings(s)} />
         )}
@@ -148,31 +148,31 @@ export default function App() {
             className="modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Новая сессия"
+            aria-label="Новый агент"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => { if (e.key === 'Escape') setShowNewSession(false) }}
           >
             <div className="modal-head">
-              <h3>Новая сессия</h3>
+              <h3>Новый агент</h3>
               <button className="danger" onClick={() => setShowNewSession(false)} aria-label="Закрыть">×</button>
             </div>
-            {enabledProfiles.length === 0 ? (
+            {enabledAgentProfiles.length === 0 ? (
               <div className="empty-state">
-                Нет включённых профилей.
-                <button onClick={() => { setShowNewSession(false); setView('profiles'); refreshProfiles() }}>
-                  Открыть профили
+                Нет включённых профилей агентов.
+                <button onClick={() => { setShowNewSession(false); setView('agent_profiles'); refreshAgentProfiles() }}>
+                  Открыть профили агентов
                 </button>
               </div>
             ) : (
               <>
-                <div className="modal-list" role="radiogroup" aria-label="Профиль">
-                  {enabledProfiles.map((p) => (
-                    <label key={p.id} className={`modal-profile${pickedProfile === p.id ? ' selected' : ''}`}>
+                <div className="modal-list" role="radiogroup" aria-label="Профиль агента">
+                  {enabledAgentProfiles.map((p) => (
+                    <label key={p.id} className={`modal-profile${pickedAgentProfile === p.id ? ' selected' : ''}`}>
                       <input
                         type="radio"
-                        name="new-session-profile"
-                        checked={pickedProfile === p.id}
-                        onChange={() => setPickedProfile(p.id)}
+                        name="new-agent-profile"
+                        checked={pickedAgentProfile === p.id}
+                        onChange={() => setPickedAgentProfile(p.id)}
                       />
                       <span className="mp-name">{p.name}</span>
                       <span className="mp-meta muted mono">{p.provider} / {p.model}</span>
@@ -180,13 +180,13 @@ export default function App() {
                   ))}
                 </div>
                 <div className="modal-actions">
-                  <button onClick={() => { setShowNewSession(false); setView('profiles'); refreshProfiles() }}>
-                    Управление профилями
+                  <button onClick={() => { setShowNewSession(false); setView('agent_profiles'); refreshAgentProfiles() }}>
+                    Управление профилями агентов
                   </button>
                   <button
                     className="primary"
-                    disabled={!pickedProfile || creating}
-                    onClick={() => newSession(pickedProfile)}
+                    disabled={!pickedAgentProfile || creating}
+                    onClick={() => newAgent(pickedAgentProfile)}
                   >
                     {creating ? 'Создание…' : 'Создать'}
                   </button>
@@ -200,6 +200,6 @@ export default function App() {
   )
 }
 
-function profileName(profiles: Profile[], id: string): string {
-  return profiles.find((p) => p.id === id)?.name ?? id.slice(-6)
+function agentProfileName(agentProfiles: AgentProfile[], id: string): string {
+  return agentProfiles.find((p) => p.id === id)?.name ?? id.slice(-6)
 }

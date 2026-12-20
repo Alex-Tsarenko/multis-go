@@ -1,6 +1,6 @@
 import { log } from './log'
 import type {
-  AgentStreamEvent, ModelInfo, ParamSet, Profile, ProviderInfo, Session, Settings,
+  AgentStreamEvent, ModelInfo, ParamSet, AgentProfile, ProviderInfo, Session, Settings,
 } from './types'
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -33,10 +33,10 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   health: () => req<{ status: string }>('GET', '/api/health'),
   providers: () => req<ProviderInfo[]>('GET', '/api/providers'),
-  profiles: () => req<Profile[]>('GET', '/api/profiles'),
-  createProfile: (p: Partial<Profile>) => req<Profile>('POST', '/api/profiles', p),
-  updateProfile: (id: string, p: Partial<Profile>) => req<Profile>('PUT', `/api/profiles/${id}`, p),
-  deleteProfile: (id: string) => req<{ status: string }>('DELETE', `/api/profiles/${id}`),
+  agentProfiles: () => req<AgentProfile[]>('GET', '/api/agent_profiles'),
+  createAgentProfile: (p: Partial<AgentProfile>) => req<AgentProfile>('POST', '/api/agent_profiles', p),
+  updateAgentProfile: (id: string, p: Partial<AgentProfile>) => req<AgentProfile>('PUT', `/api/agent_profiles/${id}`, p),
+  deleteAgentProfile: (id: string) => req<{ status: string }>('DELETE', `/api/agent_profiles/${id}`),
   models: (provider: string) => req<ModelInfo[]>('GET', `/api/providers/${provider}/models`),
   modelParams: (provider: string, model: string) =>
     req<ParamSet>('GET', `/api/providers/${provider}/models/${encodeURIComponent(model)}/params`),

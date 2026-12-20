@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { log } from './log'
-import type { ModelInfo, ParamInfo, Profile, ProviderInfo } from './types'
+import type { ModelInfo, ParamInfo, AgentProfile, ProviderInfo } from './types'
 
 interface Props {
-  profiles: Profile[]
+  agentProfiles: AgentProfile[]
   onChanged: () => void
 }
 
@@ -18,11 +18,11 @@ const emptyParams = {
   provider_options: null as Record<string, unknown> | null,
 }
 
-export function ProfilesView({ profiles, onChanged }: Props) {
-  const [editing, setEditing] = useState<Profile | null>(null)
+export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
+  const [editing, setEditing] = useState<AgentProfile | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
-  const [confirmDelete, setConfirmDelete] = useState<Profile | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<AgentProfile | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
@@ -44,44 +44,44 @@ export function ProfilesView({ profiles, onChanged }: Props) {
     setIsNew(true)
   }
 
-  const startEdit = (p: Profile) => {
+  const startEdit = (p: AgentProfile) => {
     setEditing(JSON.parse(JSON.stringify(p)))
     setIsNew(false)
   }
 
   const save = async () => {
     if (!editing) return
-    log('ui', isNew ? 'createProfile' : 'updateProfile', { id: editing.id, name: editing.name, provider: editing.provider, model: editing.model })
+    log('ui', isNew ? 'createAgentProfile' : 'updateAgentProfile', { id: editing.id, name: editing.name, provider: editing.provider, model: editing.model })
     try {
       if (isNew) {
-        await api.createProfile(editing)
+        await api.createAgentProfile(editing)
       } else {
-        await api.updateProfile(editing.id, editing)
+        await api.updateAgentProfile(editing.id, editing)
       }
       setEditing(null)
       onChanged()
-      flash('Профиль сохранён')
+      flash('Профиль агента сохранён')
     } catch (e) {
       showError(e)
     }
   }
 
-  const remove = async (p: Profile) => {
-    log('ui', 'deleteProfile', { id: p.id, name: p.name })
+  const remove = async (p: AgentProfile) => {
+    log('ui', 'deleteAgentProfile', { id: p.id, name: p.name })
     try {
-      await api.deleteProfile(p.id)
+      await api.deleteAgentProfile(p.id)
       setConfirmDelete(null)
       onChanged()
-      flash(`Профиль «${p.name}» удалён`)
+      flash(`Профиль агента «${p.name}» удалён`)
     } catch (e) {
       showError(e)
     }
   }
 
-  const toggle = async (p: Profile) => {
-    log('ui', 'toggleProfile', { id: p.id, enabled: !p.enabled })
+  const toggle = async (p: AgentProfile) => {
+    log('ui', 'toggleAgentProfile', { id: p.id, enabled: !p.enabled })
     try {
-      await api.updateProfile(p.id, { ...p, enabled: !p.enabled })
+      await api.updateAgentProfile(p.id, { ...p, enabled: !p.enabled })
       onChanged()
     } catch (e) {
       showError(e)
@@ -91,8 +91,8 @@ export function ProfilesView({ profiles, onChanged }: Props) {
   return (
     <div className="profiles">
       <div className="section-head">
-        <h2>Профили моделей</h2>
-        <button className="primary" onClick={startNew} aria-label="Создать новый профиль">+ Новый профиль</button>
+        <h2>Профили агентов</h2>
+        <button className="primary" onClick={startNew} aria-label="Создать новый профиль агента">+ Новый профиль агента</button>
       </div>
       {error && (
         <div className="inline-error" role="alert">
@@ -102,12 +102,12 @@ export function ProfilesView({ profiles, onChanged }: Props) {
       )}
       {notice && <div className="inline-ok" role="status">{notice}</div>}
 
-      {profiles.length === 0 && !editing && (
-        <div className="empty-state">Нет профилей — создайте первый.</div>
+      {agentProfiles.length === 0 && !editing && (
+        <div className="empty-state">Нет профилей агентов — создайте первый.</div>
       )}
 
       <div className="profile-list">
-        {profiles.map((p) => (
+        {agentProfiles.map((p) => (
           <div key={p.id} className={`profile-card${p.enabled ? '' : ' disabled'}`}>
             <div className="profile-main">
               <div className="profile-name">{p.name}</div>
@@ -115,12 +115,12 @@ export function ProfilesView({ profiles, onChanged }: Props) {
                 {p.provider} / {p.model}
               </div>
             </div>
-            <label className="switch" title={p.enabled ? 'Отключить профиль' : 'Включить профиль'}>
+            <label className="switch" title={p.enabled ? 'Отключить профиль агента' : 'Включить профиль агента'}>
               <input
                 type="checkbox"
                 checked={p.enabled}
                 onChange={() => toggle(p)}
-                aria-label={`Профиль ${p.name}: ${p.enabled ? 'включён' : 'отключён'}`}
+                aria-label={`Профиль агента ${p.name}: ${p.enabled ? 'включён' : 'отключён'}`}
               />
               <span className={`switch-state ${p.enabled ? 'on' : ''}`}>{p.enabled ? 'вкл' : 'выкл'}</span>
             </label>
@@ -128,13 +128,13 @@ export function ProfilesView({ profiles, onChanged }: Props) {
               {confirmDelete?.id === p.id ? (
                 <span className="inline-confirm">
                   Удалить?
-                  <button className="danger" onClick={() => remove(p)} aria-label={`Подтвердить удаление профиля ${p.name}`}>Да</button>
+                  <button className="danger" onClick={() => remove(p)} aria-label={`Подтвердить удаление профиля агента ${p.name}`}>Да</button>
                   <button onClick={() => setConfirmDelete(null)} aria-label="Отменить удаление">Нет</button>
                 </span>
               ) : (
                 <>
-                  <button onClick={() => startEdit(p)} aria-label={`Изменить профиль ${p.name}`}>Изменить</button>
-                  <button className="danger" onClick={() => setConfirmDelete(p)} aria-label={`Удалить профиль ${p.name}`}>Удалить</button>
+                  <button onClick={() => startEdit(p)} aria-label={`Изменить профиль агента ${p.name}`}>Изменить</button>
+                  <button className="danger" onClick={() => setConfirmDelete(p)} aria-label={`Удалить профиль агента ${p.name}`}>Удалить</button>
                 </>
               )}
             </div>
@@ -148,10 +148,10 @@ export function ProfilesView({ profiles, onChanged }: Props) {
             className="modal modal-wide"
             role="dialog"
             aria-modal="true"
-            aria-label={isNew ? 'Новый профиль' : `Изменить профиль ${editing.name}`}
+            aria-label={isNew ? 'Новый профиль агента' : `Изменить профиль агента ${editing.name}`}
             onClick={(e) => e.stopPropagation()}
           >
-            <ProfileForm
+            <AgentProfileForm
               profile={editing}
               providers={providers}
               isNew={isNew}
@@ -166,11 +166,11 @@ export function ProfilesView({ profiles, onChanged }: Props) {
   )
 }
 
-function ProfileForm({ profile, providers, isNew, onChange, onSave, onCancel }: {
-  profile: Profile
+function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCancel }: {
+  profile: AgentProfile
   providers: ProviderInfo[]
   isNew: boolean
-  onChange: (p: Profile) => void
+  onChange: (p: AgentProfile) => void
   onSave: () => void
   onCancel: () => void
 }) {
@@ -182,8 +182,8 @@ function ProfileForm({ profile, providers, isNew, onChange, onSave, onCancel }: 
   const [modelsError, setModelsError] = useState('')
   const paramsSeq = useRef(0)
 
-  const set = (patch: Partial<Profile>) => onChange({ ...profile, ...patch })
-  const setParam = (patch: Partial<Profile['params']>) =>
+  const set = (patch: Partial<AgentProfile>) => onChange({ ...profile, ...patch })
+  const setParam = (patch: Partial<AgentProfile['params']>) =>
     onChange({ ...profile, params: { ...profile.params, ...patch } })
 
   const loadModels = async () => {
@@ -239,11 +239,11 @@ function ProfileForm({ profile, providers, isNew, onChange, onSave, onCancel }: 
   return (
     <div className="profile-form">
       <div className="modal-head">
-        <h3>{isNew ? 'Новый профиль' : `Изменить: ${profile.name}`}</h3>
+        <h3>{isNew ? 'Новый профиль агента' : `Изменить: ${profile.name}`}</h3>
       </div>
 
       <fieldset className="form-group">
-        <legend>Профиль</legend>
+        <legend>Профиль агента</legend>
         <div className="form-grid">
           <label>Имя
             <input value={profile.name} onChange={(e) => set({ name: e.target.value })} />
@@ -359,7 +359,7 @@ function ProfileForm({ profile, providers, isNew, onChange, onSave, onCancel }: 
       </fieldset>
 
       <div className="form-actions">
-        <button className="primary" onClick={onSave} aria-label="Сохранить профиль">Сохранить</button>
+        <button className="primary" onClick={onSave} aria-label="Сохранить профиль агента">Сохранить</button>
         <button onClick={onCancel} aria-label="Отменить редактирование">Отмена</button>
       </div>
     </div>

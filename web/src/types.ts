@@ -1,4 +1,4 @@
-export interface ProfileParams {
+export interface AgentProfileParams {
   system_prompt: string
   messages: { role: string; content: string }[] | null
   temperature: number
@@ -8,13 +8,13 @@ export interface ProfileParams {
   provider_options: Record<string, unknown> | null
 }
 
-export interface Profile {
+export interface AgentProfile {
   id: string
   name: string
   provider: string
   model: string
   enabled: boolean
-  params: ProfileParams
+  params: AgentProfileParams
 }
 
 export interface ProviderInfo {

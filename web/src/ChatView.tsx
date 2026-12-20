@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, subscribeSession } from './api'
 import { log } from './log'
-import type { AgentEvent, AgentStreamEvent, HistoryMessage, Profile, Session, Settings } from './types'
+import type { AgentEvent, AgentProfile, AgentStreamEvent, HistoryMessage, Session, Settings } from './types'
 
 interface Props {
   session: Session | null
-  profile: Profile | undefined
-  hasProfiles: boolean
+  agentProfile: AgentProfile | undefined
+  hasAgentProfiles: boolean
   settings: Settings | null
   onSessionUpdate: (s: Session) => void
   onError: (msg: string) => void
@@ -60,7 +60,7 @@ function statusLabel(s: string): string {
   return STATUS_LABELS[s] ?? s
 }
 
-export function ChatView({ session, profile, hasProfiles, settings, onSessionUpdate, onError }: Props) {
+export function ChatView({ session, agentProfile, hasAgentProfiles, settings, onSessionUpdate, onError }: Props) {
   const [messages, setMessages] = useState<HistoryMessage[]>([])
   const [live, setLive] = useState<LiveEvent[]>([])
   const [input, setInput] = useState('')
@@ -241,8 +241,8 @@ export function ChatView({ session, profile, hasProfiles, settings, onSessionUpd
   if (!session) {
     return (
       <div className="empty">
-        <p>Выберите сессию или создайте новую.</p>
-        {!hasProfiles && <p>Сначала создайте профиль модели во вкладке «Профили».</p>}
+        <p>Выберите агента или создайте нового.</p>
+        {!hasAgentProfiles && <p>Сначала создайте профиль агента во вкладке «Профили агентов».</p>}
       </div>
     )
   }
@@ -272,13 +272,13 @@ export function ChatView({ session, profile, hasProfiles, settings, onSessionUpd
     <div className="chat">
       <div className="chat-header">
         <div className="chat-title">
-          <span className="chat-name">Сессия …{session.id.slice(-8)}</span>
+          <span className="chat-name">Агент …{session.id.slice(-8)}</span>
           <span className={`status-badge st-${agentStatus === 'waiting_confirm' ? 'waiting' : agentStatus}`}>
             {statusLabel(agentStatus)}
           </span>
         </div>
         <div className="chat-meta muted">
-          {profile ? `${profile.name} · ${profile.provider}/${profile.model}` : ''}
+          {agentProfile ? `${agentProfile.name} · ${agentProfile.provider}/${agentProfile.model}` : ''}
           {session.workspace && <span className="chat-ws" title={session.workspace}> · {session.workspace}</span>}
         </div>
         {running && (

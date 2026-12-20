@@ -5,7 +5,7 @@
 ## Модель предметной области
 
 - **Агент** — агентская сессия: экземпляр работы с историей, рабочей областью и runtime-статусом. В коде — `Session` (`/api/sessions`, `history/<id>.json`).
-- **Профиль агента (AgentProfile)** — конфигурация агента: провайдер, модель, параметры LLM, system prompt, инструменты. В коде сейчас — `Profile` (`/api/profiles`, `profiles.json`); целевое имя — `AgentProfile` (`/api/agent_profiles`).
+- **Профиль агента (AgentProfile)** — конфигурация агента: провайдер, модель, параметры LLM, system prompt, инструменты. В коде — `AgentProfile` (`/api/agent_profiles`, `profiles.json`).
 - **Запуск** — один ReAct-цикл внутри сессии агента.
 - **Событие** — атомарное событие запуска (`text`, `tool_call`, `tool_result`, `confirmation`, `final`, `error`, `status`).
 

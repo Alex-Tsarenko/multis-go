@@ -47,11 +47,11 @@ func NewServer(st *store.Store, staticDir string) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/providers", s.listProviders)
-	mux.HandleFunc("GET /api/profiles", s.listProfiles)
-	mux.HandleFunc("POST /api/profiles", s.createProfile)
-	mux.HandleFunc("GET /api/profiles/{id}", s.getProfile)
-	mux.HandleFunc("PUT /api/profiles/{id}", s.updateProfile)
-	mux.HandleFunc("DELETE /api/profiles/{id}", s.deleteProfile)
+	mux.HandleFunc("GET /api/agent_profiles", s.listAgentProfiles)
+	mux.HandleFunc("POST /api/agent_profiles", s.createAgentProfile)
+	mux.HandleFunc("GET /api/agent_profiles/{id}", s.getAgentProfile)
+	mux.HandleFunc("PUT /api/agent_profiles/{id}", s.updateAgentProfile)
+	mux.HandleFunc("DELETE /api/agent_profiles/{id}", s.deleteAgentProfile)
 	mux.HandleFunc("GET /api/providers/{id}/models", s.listModels)
 	mux.HandleFunc("GET /api/providers/{id}/models/{model}/params", s.modelParams)
 	mux.HandleFunc("GET /api/keys/{provider}", s.getKey)
@@ -131,8 +131,8 @@ func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
-	profiles, err := s.store.LoadProfiles()
+func (s *Server) listAgentProfiles(w http.ResponseWriter, r *http.Request) {
+	profiles, err := s.store.LoadAgentProfiles()
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -140,8 +140,8 @@ func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, profiles)
 }
 
-func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
-	p, err := s.store.GetProfile(r.PathValue("id"))
+func (s *Server) getAgentProfile(w http.ResponseWriter, r *http.Request) {
+	p, err := s.store.GetAgentProfile(r.PathValue("id"))
 	if err != nil {
 		writeError(w, 404, err.Error())
 		return
@@ -149,8 +149,8 @@ func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, p)
 }
 
-func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
-	var p store.Profile
+func (s *Server) createAgentProfile(w http.ResponseWriter, r *http.Request) {
+	var p store.AgentProfile
 	if err := decodeBody(r, &p); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
@@ -163,21 +163,21 @@ func (s *Server) createProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.Enabled = true
-	if err := s.store.UpsertProfile(p); err != nil {
+	if err := s.store.UpsertAgentProfile(p); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 201, p)
 }
 
-func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
-	var p store.Profile
+func (s *Server) updateAgentProfile(w http.ResponseWriter, r *http.Request) {
+	var p store.AgentProfile
 	if err := decodeBody(r, &p); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
 	}
 	p.ID = r.PathValue("id")
-	if _, err := s.store.GetProfile(p.ID); err != nil {
+	if _, err := s.store.GetAgentProfile(p.ID); err != nil {
 		writeError(w, 404, "профиль не найден")
 		return
 	}
@@ -185,15 +185,15 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "name, provider и model обязательны")
 		return
 	}
-	if err := s.store.UpsertProfile(p); err != nil {
+	if err := s.store.UpsertAgentProfile(p); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 200, p)
 }
 
-func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteProfile(r.PathValue("id")); err != nil {
+func (s *Server) deleteAgentProfile(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteAgentProfile(r.PathValue("id")); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
@@ -274,13 +274,13 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ProfileID string `json:"profile_id"`
+		AgentProfileID string `json:"profile_id"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
 	}
-	profile, err := s.store.GetProfile(body.ProfileID)
+	profile, err := s.store.GetAgentProfile(body.AgentProfileID)
 	if err != nil {
 		writeError(w, 404, "профиль не найден")
 		return
@@ -299,10 +299,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		workspace, _ = os.UserHomeDir()
 	}
 	sess := store.Session{
-		ID:        newID(),
-		ProfileID: body.ProfileID,
-		Workspace: workspace,
-		CreatedAt: time.Now().Format(time.RFC3339),
+		ID:             newID(),
+		AgentProfileID: body.AgentProfileID,
+		Workspace:      workspace,
+		CreatedAt:      time.Now().Format(time.RFC3339),
 	}
 	if err := s.store.SaveSession(sess); err != nil {
 		writeError(w, 500, err.Error())

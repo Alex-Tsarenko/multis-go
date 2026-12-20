@@ -9,7 +9,7 @@
 ### Термины
 
 - **Агент** — агентская сессия: персистентный экземпляр работы, включающий профиль агента, рабочую область, историю диалога и runtime (статус, SSE, ожидающие подтверждения). В коде — `Session` (`/api/sessions`, `history/<id>.json`).
-- **Профиль агента (AgentProfile)** — конфигурация агента: провайдер, модель, параметры LLM, system prompt, включённые инструменты. В коде сейчас — `Profile` (`/api/profiles`, `profiles.json`); целевое имя — `AgentProfile` (`/api/agent_profiles`).
+- **Профиль агента (AgentProfile)** — конфигурация агента: провайдер, модель, параметры LLM, system prompt, включённые инструменты. В коде — `AgentProfile` (`/api/agent_profiles`, `profiles.json`).
 - **Запуск** — один ReAct-цикл внутри сессии агента.
 - **Событие** — атомарное событие запуска (`text`, `tool_call`, `tool_result`, `confirmation`, `final`, `error`, `status`).
 
