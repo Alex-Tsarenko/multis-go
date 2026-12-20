@@ -2,6 +2,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,8 +118,21 @@ func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) path(name string) string { return filepath.Join(s.dir, name) }
 
-func loadYAML(path string, v any) error {
-	data, err := os.ReadFile(path)
+// Данные хранятся в JSON: yaml.v3 умеет эмитить литеральные блоки (|4-),
+// которые сам же не парсит (строки с ведущим \n), что ломало файлы сессий.
+// Чтение поддерживает legacy-файлы .yaml для миграции.
+
+// loadData читает base+".json"; при его отсутствии — legacy base+".yaml".
+// Отсутствие обоих файлов — не ошибка.
+func (s *Store) loadData(base string, v any) error {
+	data, err := os.ReadFile(s.path(base + ".json"))
+	if err == nil {
+		return json.Unmarshal(data, v)
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	data, err = os.ReadFile(s.path(base + ".yaml"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -128,26 +142,32 @@ func loadYAML(path string, v any) error {
 	return yaml.Unmarshal(data, v)
 }
 
-func saveYAML(path string, v any) error {
-	data, err := yaml.Marshal(v)
+// saveData атомарно сохраняет v в base+".json" и удаляет legacy .yaml.
+func (s *Store) saveData(base string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
+	p := s.path(base + ".json")
+	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	_ = os.Remove(s.path(base + ".yaml"))
+	return nil
 }
 
 // --- Profiles ---
 
-func (s *Store) ProfilesPath() string { return s.path("profiles.yaml") }
+func (s *Store) ProfilesPath() string { return s.path("profiles.json") }
 
 // LoadProfiles читает список профилей.
 func (s *Store) LoadProfiles() ([]Profile, error) {
 	profiles := []Profile{}
-	if err := loadYAML(s.ProfilesPath(), &profiles); err != nil {
+	if err := s.loadData("profiles", &profiles); err != nil {
 		return nil, err
 	}
 	return profiles, nil
@@ -155,7 +175,7 @@ func (s *Store) LoadProfiles() ([]Profile, error) {
 
 // SaveProfiles сохраняет список профилей.
 func (s *Store) SaveProfiles(profiles []Profile) error {
-	return saveYAML(s.ProfilesPath(), profiles)
+	return s.saveData("profiles", profiles)
 }
 
 // UpsertProfile добавляет или обновляет профиль по ID и сохраняет.
@@ -209,12 +229,12 @@ func (s *Store) GetProfile(id string) (Profile, error) {
 
 // --- API keys ---
 
-func (s *Store) KeysPath() string { return s.path("keys.yaml") }
+func (s *Store) KeysPath() string { return s.path("keys.json") }
 
 // LoadKeys читает API-ключи.
 func (s *Store) LoadKeys() (map[string]string, error) {
 	var keys []APIKey
-	if err := loadYAML(s.KeysPath(), &keys); err != nil {
+	if err := s.loadData("keys", &keys); err != nil {
 		return nil, err
 	}
 	m := make(map[string]string, len(keys))
@@ -229,27 +249,27 @@ func (s *Store) SetKey(provider, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var keys []APIKey
-	if err := loadYAML(s.KeysPath(), &keys); err != nil {
+	if err := s.loadData("keys", &keys); err != nil {
 		return err
 	}
 	for i := range keys {
 		if keys[i].Provider == provider {
 			keys[i].Key = key
-			return saveYAML(s.KeysPath(), keys)
+			return s.saveData("keys", keys)
 		}
 	}
 	keys = append(keys, APIKey{Provider: provider, Key: key})
-	return saveYAML(s.KeysPath(), keys)
+	return s.saveData("keys", keys)
 }
 
 // --- Settings ---
 
-func (s *Store) SettingsPath() string { return s.path("settings.yaml") }
+func (s *Store) SettingsPath() string { return s.path("settings.json") }
 
 // LoadSettings читает настройки (при отсутствии — значения по умолчанию).
 func (s *Store) LoadSettings() (Settings, error) {
 	var st Settings
-	if err := loadYAML(s.SettingsPath(), &st); err != nil {
+	if err := s.loadData("settings", &st); err != nil {
 		return Settings{}, err
 	}
 	if st.DisplayFilters == (DisplayFilters{}) {
@@ -265,26 +285,26 @@ func (s *Store) LoadSettings() (Settings, error) {
 func (s *Store) SaveSettings(st Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return saveYAML(s.SettingsPath(), st)
+	return s.saveData("settings", st)
 }
 
 // --- Sessions ---
 
-func (s *Store) sessionPath(id string) string {
-	return filepath.Join(s.dir, "history", id+".yaml")
+func (s *Store) sessionBase(id string) string {
+	return filepath.Join("history", id)
 }
 
 // SaveSession сохраняет сессию.
 func (s *Store) SaveSession(sess Session) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return saveYAML(s.sessionPath(sess.ID), sess)
+	return s.saveData(s.sessionBase(sess.ID), sess)
 }
 
 // LoadSession читает сессию по ID.
 func (s *Store) LoadSession(id string) (Session, error) {
 	var sess Session
-	if err := loadYAML(s.sessionPath(id), &sess); err != nil {
+	if err := s.loadData(s.sessionBase(id), &sess); err != nil {
 		return Session{}, err
 	}
 	if sess.ID == "" {
@@ -299,12 +319,25 @@ func (s *Store) ListSessions() ([]Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	sessions := []Session{}
+	seen := map[string]bool{}
+	ids := []string{}
 	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".yaml" {
+		if e.IsDir() {
 			continue
 		}
-		sess, err := s.LoadSession(e.Name()[:len(e.Name())-5])
+		ext := filepath.Ext(e.Name())
+		if ext != ".json" && ext != ".yaml" {
+			continue
+		}
+		id := e.Name()[:len(e.Name())-len(ext)]
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	sessions := []Session{}
+	for _, id := range ids {
+		sess, err := s.LoadSession(id)
 		if err != nil {
 			continue
 		}
@@ -318,5 +351,11 @@ func (s *Store) ListSessions() ([]Session, error) {
 func (s *Store) DeleteSession(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return os.Remove(s.sessionPath(id))
+	base := s.sessionBase(id)
+	for _, ext := range []string{".json", ".yaml"} {
+		if err := os.Remove(s.path(base + ext)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }

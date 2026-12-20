@@ -251,6 +251,23 @@ export function ChatView({ session, profile, hasProfiles, settings, onSessionUpd
   const waiting = agentStatus === 'waiting_confirm' || pendingConfirm !== null
   const busy = running || waiting
 
+  // Группируем tool-сообщения с предшествующим assistant-шагом:
+  // вызов инструмента и его результат сворачиваются одним блоком.
+  const blocks: { key: number; msg: HistoryMessage; tools: HistoryMessage[] }[] = []
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]
+    if (m.role === 'assistant' && (m.tool_calls?.length ?? 0) > 0) {
+      const start = i
+      const tools: HistoryMessage[] = []
+      while (tools.length < m.tool_calls!.length && i + 1 < messages.length && messages[i + 1].role === 'tool') {
+        tools.push(messages[++i])
+      }
+      blocks.push({ key: start, msg: m, tools })
+    } else {
+      blocks.push({ key: i, msg: m, tools: [] })
+    }
+  }
+
   return (
     <div className="chat">
       <div className="chat-header">
@@ -270,8 +287,8 @@ export function ChatView({ session, profile, hasProfiles, settings, onSessionUpd
       </div>
 
       <div className="messages" ref={messagesRef} onScroll={onMessagesScroll}>
-        {messages.map((m, i) => (
-          <MessageBlock key={i} msg={m} showEvent={showEvent} />
+        {blocks.map((b) => (
+          <MessageBlock key={b.key} msg={b.msg} toolResults={b.tools} showEvent={showEvent} />
         ))}
         {live.filter((e) => showEvent(e.type)).map((e, i) => (
           <EventRow key={`live-${i}`} ev={e} live />
@@ -371,11 +388,16 @@ function ConfirmCard({ pending, onConfirm }: {
   )
 }
 
-function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: string) => boolean }) {
+function MessageBlock({ msg, toolResults, showEvent }: {
+  msg: HistoryMessage
+  toolResults?: HistoryMessage[]
+  showEvent: (t: string) => boolean
+}) {
   if (msg.role === 'user') {
     return <div className="msg user"><div className="bubble">{msg.content}</div></div>
   }
   if (msg.role === 'tool') {
+    if (!showEvent('tool_result')) return null
     return (
       <div className="msg tool">
         <div className="bubble mono small">
@@ -397,24 +419,31 @@ function MessageBlock({ msg, showEvent }: { msg: HistoryMessage; showEvent: (t: 
       {msg.status === 'error' && errorEvent && (
         <div className="error-msg">{errorEvent.content}</div>
       )}
-      {msg.tool_calls && msg.tool_calls.length > 0 && (
-        <details className="steps" open={false}>
-          <summary>Вызовы инструментов ({msg.tool_calls.length})</summary>
-          {msg.tool_calls.map((tc, i) => (
-            <div key={i} className="step mono small">
-              <EventContent ev={{ type: 'tool_call', content: '', data: { name: tc.name, args: tc.arguments } }} />
-            </div>
-          ))}
-        </details>
-      )}
       {(() => {
-        const evs = (msg.events ?? []).filter((e) => e.type !== 'status' && showEvent(e.type))
-        return evs.length > 0 && (
-          <details className="steps">
-            <summary>События запуска ({evs.length})</summary>
-            {evs.map((e, i) => (
-              <EventRow key={i} ev={e} />
-            ))}
+        const calls = msg.tool_calls ?? []
+        const results = toolResults ?? []
+        const showCalls = showEvent('tool_call')
+        const showResults = showEvent('tool_result')
+        if (calls.length === 0 || (!showCalls && !showResults)) return null
+        return (
+          <details className="steps" open={false}>
+            <summary>Вызовы инструментов ({calls.length})</summary>
+            {calls.map((tc, i) => {
+              const res = results.find((t) => t.tool_call_id !== '' && t.tool_call_id === tc.id) ?? results[i]
+              return (
+                <div key={tc.id || i} className="step mono small">
+                  {showCalls && (
+                    <EventContent ev={{ type: 'tool_call', content: '', data: { name: tc.name, args: tc.arguments } }} />
+                  )}
+                  {res && showResults && (
+                    <div className="tool-out">
+                      {res.status === 'error' && <span className="tag tag-warn">ошибка</span>}
+                      <pre>{res.content.length > 2000 ? res.content.slice(0, 2000) + '…' : res.content}</pre>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </details>
         )
       })()}

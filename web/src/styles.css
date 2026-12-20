@@ -13,6 +13,7 @@
   --accent: #6e8bff;
   --accent-hover: #8299ff;
   --accent-soft: rgba(110, 139, 255, 0.14);
+  --selection: rgba(110, 139, 255, 0.4);
   /* семантические цвета */
   --ok: #4cc38a;
   --warn: #f0a35e;
@@ -44,7 +45,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-::selection { background: var(--accent-soft); }
+::selection { background: var(--selection); }
 
 .app { display: flex; height: 100vh; }
 
@@ -278,6 +279,19 @@ input.grow { flex: 1; }
 .small { font-size: 12px; }
 .bubble pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow-y: auto; }
 .tool-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.tool-out { margin-top: 4px; }
+.tool-out pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 11px;
+}
 
 /* ---------- события агента (единый ряд) ---------- */
 
