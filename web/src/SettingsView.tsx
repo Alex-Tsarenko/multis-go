@@ -43,6 +43,12 @@ export function SettingsView({ settings, onSaved }: Props) {
     }
   }
 
+  const cancel = () => {
+    log('ui', 'cancelSettings')
+    setForm(JSON.parse(JSON.stringify(settings)))
+    setError('')
+  }
+
   const saveKey = async (provider: string) => {
     const key = keyInputs[provider]
     if (!key) return
@@ -94,7 +100,7 @@ export function SettingsView({ settings, onSaved }: Props) {
       </div>
 
       <h3>API-ключи провайдеров</h3>
-      <p className="muted small">Ключи хранятся локально в ~/.multis/keys.yaml</p>
+      <p className="muted small">Ключи хранятся локально в ~/.multis/keys.json</p>
       {providers.filter((p) => p.needs_key).map((p) => (
         <div key={p.id} className="inline wide key-row">
           <span className="provider-name">{p.id}</span>
@@ -111,6 +117,7 @@ export function SettingsView({ settings, onSaved }: Props) {
 
       <div className="form-actions">
         <button className="primary" onClick={save} aria-label="Сохранить настройки">Сохранить настройки</button>
+        <button onClick={cancel} aria-label="Отменить изменения">Отмена</button>
         {saved && <span className="ok">✓ сохранено</span>}
       </div>
     </div>
