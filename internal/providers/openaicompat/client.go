@@ -133,7 +133,7 @@ func (c *Client) SupportedParams(ctx context.Context, model string) (providers.P
 
 type chatMessage struct {
 	Role       string     `json:"role"`
-	Content    string     `json:"content,omitempty"`
+	Content    string     `json:"content"`
 	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
@@ -149,13 +149,13 @@ type toolCall struct {
 }
 
 type chatRequest struct {
-	Model        string         `json:"model"`
-	Messages     []chatMessage  `json:"messages"`
-	Stream       bool           `json:"stream"`
-	Temperature  *float64       `json:"temperature,omitempty"`
-	MaxTokens    *int           `json:"max_tokens,omitempty"`
-	Tools        []toolSpec     `json:"tools,omitempty"`
-	ToolChoice   any            `json:"tool_choice,omitempty"`
+	Model       string        `json:"model"`
+	Messages    []chatMessage `json:"messages"`
+	Stream      bool          `json:"stream"`
+	Temperature *float64      `json:"temperature,omitempty"`
+	MaxTokens   *int          `json:"max_tokens,omitempty"`
+	Tools       []toolSpec    `json:"tools,omitempty"`
+	ToolChoice  any           `json:"tool_choice,omitempty"`
 }
 
 type toolSpec struct {
@@ -229,22 +229,48 @@ func (c *Client) Chat(ctx context.Context, req providers.ChatRequest) (<-chan pr
 			}
 		}
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	if c.ProviderID == "openrouter" {
-		httpReq.Header.Set("HTTP-Referer", "http://localhost:8080")
-		httpReq.Header.Set("X-Title", "multis-go")
+	send := func(payload []byte) (*http.Response, error) {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		if c.APIKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+		}
+		if c.ProviderID == "openrouter" {
+			httpReq.Header.Set("HTTP-Referer", "http://localhost:8080")
+			httpReq.Header.Set("X-Title", "multis-go")
+		}
+		return c.http.Do(httpReq)
 	}
 
-	resp, err := c.http.Do(httpReq)
+	resp, err := send(data)
 	if err != nil {
 		return nil, err
+	}
+	// Некоторые reasoning-модели (например, OpenAI Luna) отклоняют function tools
+	// с дефолтным reasoning_effort. Если провайдер сам подсказывает решение и
+	// пользователь не задал reasoning_effort через provider_options — повторяем
+	// запрос с reasoning_effort=none (reasoning при этом отключается).
+	if resp.StatusCode == http.StatusBadRequest && len(req.Tools) > 0 {
+		if _, userSet := req.ProviderOptions["reasoning_effort"]; !userSet {
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if bytes.Contains(b, []byte("reasoning_effort")) {
+				var m map[string]any
+				if err := json.Unmarshal(data, &m); err == nil {
+					m["reasoning_effort"] = "none"
+					if retry, merr := json.Marshal(m); merr == nil {
+						if resp, err = send(retry); err != nil {
+							return nil, err
+						}
+					}
+				}
+			} else {
+				return nil, providerError(c.ProviderID, resp.StatusCode, b)
+			}
+		}
 	}
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
