@@ -55,22 +55,22 @@ type runtime struct {
 
 // Manager управляет ReAct-циклами всех сессий.
 type Manager struct {
-	store       *store.Store
-	registry    *tools.Registry
-	newProvider ProviderFactory
-	mu          sync.Mutex
-	runtimes    map[string]*runtime
-	subscribers map[string]map[chan Event]struct{}
+	store           *store.Store
+	registry        *tools.Registry
+	providerFactory ProviderFactory
+	mu              sync.Mutex
+	runtimes        map[string]*runtime
+	subscribers     map[string]map[chan Event]struct{}
 }
 
 // NewManager создаёт менеджер агента.
 func NewManager(st *store.Store, pf ProviderFactory) *Manager {
 	return &Manager{
-		store:       st,
-		registry:    tools.NewRegistry(),
-		newProvider: pf,
-		runtimes:    map[string]*runtime{},
-		subscribers: map[string]map[chan Event]struct{}{},
+		store:           st,
+		registry:        tools.NewRegistry(),
+		providerFactory: pf,
+		runtimes:        map[string]*runtime{},
+		subscribers:     map[string]map[chan Event]struct{}{},
 	}
 }
 
@@ -159,7 +159,7 @@ func (m *Manager) Submit(sessionID, content string) error {
 
 	m.emit(sessionID, Event{Type: "status", Content: "running"})
 
-	pvdr, err := m.newProvider(profile.Provider)
+	pvdr, err := m.providerFactory(profile.Provider)
 	if err != nil {
 		sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: content})
 		m.saveSession(sess)
@@ -279,6 +279,9 @@ func (m *Manager) failRun(sessionID string, sess store.Session, err error) {
 // runLoop — основной цикл ReAct. prompt — сообщение пользователя,
 // запускающее этот цикл; добавляется в историю до любого обращения к провайдеру.
 func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, prompt string, profile store.AgentProfile, pvdr providers.Provider) {
+	// check than promt is cli command
+	//todo
+
 	sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: prompt})
 	m.saveSession(sess)
 
@@ -318,6 +321,8 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 	}
 
 	baseMessages := m.toProviderMessages(&sess, profile, useNativeTools)
+	// JSON-fallback: модель без нативного tool calling получает
+	// инструменты через системную инструкцию с JSON-протоколом.
 	if profile.Params.Tools && !useNativeTools {
 		baseMessages = append([]providers.Message{{
 			Role:    "system",
