@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"multis-go/internal/providers"
@@ -53,6 +54,21 @@ func (p *Provider) ListModels(ctx context.Context) ([]providers.ModelInfo, error
 		}
 		models = append(models, providers.ModelInfo{ID: id, Name: id})
 	}
+	// Capabilities каждой модели — через /api/show (параллельно).
+	var wg sync.WaitGroup
+	for i := range models {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var show struct {
+				Capabilities []string `json:"capabilities"`
+			}
+			if err := p.do(ctx, http.MethodPost, "/api/show", map[string]string{"model": models[i].ID}, &show); err == nil {
+				models[i].Capabilities = show.Capabilities
+			}
+		}(i)
+	}
+	wg.Wait()
 	return models, nil
 }
 

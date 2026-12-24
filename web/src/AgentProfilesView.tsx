@@ -270,7 +270,11 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
             <label>Выбрать из списка
               <select value="" onChange={(e) => { if (e.target.value) { set({ model: e.target.value }); loadParams(e.target.value) } }}>
                 <option value="">—</option>
-                {models.map((m) => <option key={m.id} value={m.id}>{m.name ?? m.id}</option>)}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name ?? m.id}{m.capabilities?.length ? ` — ${m.capabilities.join(', ')}` : ''}
+                  </option>
+                ))}
               </select>
             </label>
           )}

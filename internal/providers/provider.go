@@ -28,8 +28,9 @@ type ToolCall struct {
 
 // ModelInfo — информация о модели провайдера.
 type ModelInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // ParamInfo — поддерживаемый параметр модели.

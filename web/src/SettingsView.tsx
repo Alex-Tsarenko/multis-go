@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { log } from './log'
-import type { ProviderInfo, Settings } from './types'
+import type { AgentProfile, ProviderInfo, Settings } from './types'
 
 interface Props {
   settings: Settings
@@ -11,6 +11,9 @@ interface Props {
 export function SettingsView({ settings, onSaved }: Props) {
   const [form, setForm] = useState<Settings>(settings)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [profiles, setProfiles] = useState<AgentProfile[]>([])
+  // provider → model id → capabilities (из /api/providers/{id}/models)
+  const [modelCaps, setModelCaps] = useState<Record<string, Record<string, string[]>>>({})
   const [keys, setKeys] = useState<Record<string, { key_set: boolean; key_preview: string }>>({})
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(false)
@@ -27,6 +30,23 @@ export function SettingsView({ settings, onSaved }: Props) {
         ps.filter((p) => p.needs_key).map(async (p) => [p.id, await api.getKey(p.id)] as const),
       )
       setKeys(Object.fromEntries(entries))
+    }).catch(() => {})
+    api.agentProfiles().then(async (ps) => {
+      setProfiles(ps)
+      const provs = [...new Set(ps.map((p) => p.provider))]
+      const entries = await Promise.all(
+        provs.map(async (pr) => {
+          try {
+            const ms = await api.models(pr)
+            const byModel: Record<string, string[]> = {}
+            for (const m of ms) byModel[m.id] = m.capabilities ?? []
+            return [pr, byModel] as const
+          } catch {
+            return [pr, {}] as const
+          }
+        }),
+      )
+      setModelCaps(Object.fromEntries(entries))
     }).catch(() => {})
   }, [])
 
@@ -68,6 +88,30 @@ export function SettingsView({ settings, onSaved }: Props) {
   const setFilter = (k: keyof typeof f, v: boolean) =>
     setForm({ ...form, display_filters: { ...f, [k]: v } })
 
+  const ha = form.helper_agents ?? { prompt_analyzer: '', command_checker: '' }
+  const setHelper = (k: keyof typeof ha, v: string) =>
+    setForm({ ...form, helper_agents: { ...ha, [k]: v } })
+
+  // Есть ли у модели профиля capability (например, "decision").
+  // Если провайдер не сообщает capabilities — считаем, что данных нет.
+  const hasCapability = (p: AgentProfile, cap: string) =>
+    (modelCaps[p.provider]?.[p.model] ?? []).includes(cap)
+
+  const profileOptions = (list: AgentProfile[], value: string, exclude?: (p: AgentProfile) => boolean) => (
+    <>
+      <option value="">— не назначен —</option>
+      {list.map((p) => (
+        <option key={p.id} value={p.id} disabled={exclude?.(p)}>
+          {p.name}{p.enabled ? '' : ' (отключён)'} — {p.provider}/{p.model}
+          {exclude?.(p) ? ' — нет capability decision' : ''}
+        </option>
+      ))}
+      {value && !list.some((p) => p.id === value) && (
+        <option value={value}>{value} (профиль не найден)</option>
+      )}
+    </>
+  )
+
   return (
     <div className="settings">
       <h2>Настройки</h2>
@@ -97,6 +141,24 @@ export function SettingsView({ settings, onSaved }: Props) {
             {label}
           </label>
         ))}
+      </div>
+
+      <h3>Вспомогательные агенты</h3>
+      <p className="muted small">Профили агентов, которые помогают основному агенту внутри запуска</p>
+      <div className="inline wide">
+        <label htmlFor="helper-prompt-analyzer">Анализ prompt-а пользователя</label>
+        <select id="helper-prompt-analyzer" value={ha.prompt_analyzer}
+          onChange={(e) => setHelper('prompt_analyzer', e.target.value)}>
+          {profileOptions(profiles, ha.prompt_analyzer, (p) => !hasCapability(p, 'decision'))}
+        </select>
+        <span className="muted small">доступны только модели с capability «decision»</span>
+      </div>
+      <div className="inline wide">
+        <label htmlFor="helper-command-checker">Проверка shell-команд на угрозы</label>
+        <select id="helper-command-checker" value={ha.command_checker}
+          onChange={(e) => setHelper('command_checker', e.target.value)}>
+          {profileOptions(profiles, ha.command_checker)}
+        </select>
       </div>
 
       <h3>API-ключи провайдеров</h3>

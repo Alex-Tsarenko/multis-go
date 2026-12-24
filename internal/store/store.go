@@ -45,6 +45,16 @@ type Settings struct {
 	Workspace      string         `yaml:"workspace,omitempty" json:"workspace"`
 	DisplayFilters DisplayFilters `yaml:"display_filters" json:"display_filters"`
 	MaxAgentSteps  int            `yaml:"max_agent_steps,omitempty" json:"max_agent_steps"`
+	HelperAgents   HelperAgents   `yaml:"helper_agents" json:"helper_agents"`
+}
+
+// HelperAgents — назначение вспомогательных агентов: ID профилей агентов.
+// Пустое значение — вспомогательный агент не назначен.
+type HelperAgents struct {
+	// PromptAnalyzer — агент, анализирующий prompt-ы пользователя.
+	PromptAnalyzer string `yaml:"prompt_analyzer,omitempty" json:"prompt_analyzer"`
+	// CommandChecker — агент, проверяющий shell-команды на угрозы.
+	CommandChecker string `yaml:"command_checker,omitempty" json:"command_checker"`
 }
 
 // DisplayFilters — какие типы событий показывать в интерфейсе.

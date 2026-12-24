@@ -25,6 +25,7 @@ export interface ProviderInfo {
 export interface ModelInfo {
   id: string
   name?: string
+  capabilities?: string[]
 }
 
 export interface ParamInfo {
@@ -79,6 +80,10 @@ export interface Settings {
     errors: boolean
   }
   max_agent_steps: number
+  helper_agents: {
+    prompt_analyzer: string
+    command_checker: string
+  }
 }
 
 export interface AgentStreamEvent {
