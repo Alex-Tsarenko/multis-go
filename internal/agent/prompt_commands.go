@@ -18,7 +18,7 @@ import (
 // promptAnalyzerTimeout — лимит на ответ вспомогательного агента,
 // чтобы анализ prompt-а не задерживал запуск ReAct-цикла.
 const promptAnalyzerTimeout = 60 * time.Second
-const promptAnalyzerMinConfidence = 0.8
+const promptAnalyzerMinCommandProbability = 0.8
 
 // slashHelp — текст команды /help.
 const slashHelp = `Доступные команды:
@@ -151,7 +151,7 @@ func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, sett
 		return ""
 	}
 	decision := result.Choice
-	if decision == "command" && result.Confidence >= promptAnalyzerMinConfidence {
+	if isConfidentCommandChoice(result) {
 		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=command confidence=%.3f probabilities=%s elapsed=%s", sessionID, profile.Provider, profile.Model, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
 		return strings.TrimSpace(prompt)
 	}
@@ -162,6 +162,19 @@ func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, sett
 	}
 	log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=%s confidence=%.3f probabilities=%s elapsed=%s", sessionID, profile.Provider, profile.Model, decision, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
 	return ""
+}
+
+// isConfidentCommandChoice проверяет, достаточно ли высока вероятность варианта
+// "command" для прямого запуска. Если провайдер не вернул probabilities,
+// используется запасная проверка по result.Confidence.
+func isConfidentCommandChoice(result providers.DecisionResult) bool {
+	if result.Choice != "command" {
+		return false
+	}
+	if len(result.Probabilities) > 0 {
+		return result.Probabilities["command"] >= promptAnalyzerMinCommandProbability
+	}
+	return result.Confidence >= promptAnalyzerMinCommandProbability
 }
 
 // formatProbabilities форматирует карту вероятностей как "a=0.50 b=0.50"
