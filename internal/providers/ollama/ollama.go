@@ -44,9 +44,10 @@ func (p *Provider) Decide(ctx context.Context, req providers.DecisionRequest) (p
 	}
 	var resp struct {
 		Answers map[string]struct {
-			Type       string  `json:"type"`
-			Choice     string  `json:"choice"`
-			Confidence float64 `json:"confidence"`
+			Type          string             `json:"type"`
+			Choice        string             `json:"choice"`
+			Confidence    float64            `json:"confidence"`
+			Probabilities map[string]float64 `json:"probabilities"`
 		} `json:"answers"`
 	}
 	body := struct {
@@ -71,7 +72,7 @@ func (p *Provider) Decide(ctx context.Context, req providers.DecisionRequest) (p
 	if !ok || answer.Type != "choice" || answer.Choice == "" {
 		return providers.DecisionResult{}, fmt.Errorf("ollama decision: ответ intent отсутствует или невалиден")
 	}
-	return providers.DecisionResult{Choice: answer.Choice, Confidence: answer.Confidence}, nil
+	return providers.DecisionResult{Choice: answer.Choice, Confidence: answer.Confidence, Probabilities: answer.Probabilities}, nil
 }
 
 // ListModels возвращает список моделей через /api/tags.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -275,6 +276,13 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 	if slashName == "" {
 		command = m.detectShellCommand(ctx, sessionID, settings, prompt)
 	}
+	route := "react"
+	if slashName != "" {
+		route = "slash:" + slashName
+	} else if command != "" {
+		route = "command"
+	}
+	log.Printf("[agent] run session=%s route=%s prompt=%q", sessionID, route, truncate(strings.TrimSpace(prompt), 200))
 
 	ws, err := workspace.New(sess.Workspace)
 	if err != nil {

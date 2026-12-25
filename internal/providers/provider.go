@@ -75,8 +75,9 @@ type DecisionRequest struct {
 
 // DecisionResult — выбранный вариант и уверенность модели.
 type DecisionResult struct {
-	Choice     string
-	Confidence float64
+	Choice        string
+	Confidence    float64
+	Probabilities map[string]float64 // вероятность каждого варианта
 }
 
 // DecisionProvider — дополнительный интерфейс провайдера для decision-моделей.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"time"
 
@@ -82,6 +83,7 @@ func (m *Manager) finishCommand(sessionID string, sess *store.Session, reply str
 // settings.helper_agents.prompt_analyzer. Возвращает исходный prompt,
 // если он является командой для прямого запуска.
 func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, settings store.Settings, prompt string) string {
+	log.Printf("[agent] prompt analyzer session=%s prompt=%q", sessionID, truncate(strings.TrimSpace(prompt), 200))
 	profileID := settings.HelperAgents.PromptAnalyzer
 	if profileID == "" {
 		log.Printf("[agent] prompt analyzer session=%s skipped reason=not_configured", sessionID)
@@ -120,16 +122,31 @@ func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, sett
 	}
 	decision := result.Choice
 	if decision == "command" && result.Confidence >= promptAnalyzerMinConfidence {
-		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=command confidence=%.3f elapsed=%s", sessionID, profile.Provider, profile.Model, result.Confidence, time.Since(started).Round(time.Millisecond))
+		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=command confidence=%.3f probabilities=%s elapsed=%s", sessionID, profile.Provider, profile.Model, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
 		return strings.TrimSpace(prompt)
 	}
 	if decision == "command" {
 		decision = "low_confidence"
 	} else if decision != "chat" {
-		decision = "invalid_decision"
+		decision = fmt.Sprintf("invalid:%s", result.Choice)
 	}
-	log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=%s elapsed=%s", sessionID, profile.Provider, profile.Model, decision, time.Since(started).Round(time.Millisecond))
+	log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=%s confidence=%.3f probabilities=%s elapsed=%s", sessionID, profile.Provider, profile.Model, decision, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
 	return ""
+}
+
+// formatProbabilities форматирует карту вероятностей как "a=0.50 b=0.50"
+// в отсортированном по ключу порядке для стабильных логов.
+func formatProbabilities(probs map[string]float64) string {
+	keys := make([]string, 0, len(probs))
+	for k := range probs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%.3f", k, probs[k]))
+	}
+	return strings.Join(parts, " ")
 }
 
 // runDirectCommand выполняет shell-команду от имени пользователя без
