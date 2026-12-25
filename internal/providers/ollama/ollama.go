@@ -120,6 +120,7 @@ func (p *Provider) SupportedParams(ctx context.Context, model string) (providers
 		{Name: "tools", Supported: true},
 		{Name: "temperature", Supported: true},
 		{Name: "max_tokens", Supported: true},
+		{Name: "provider_options", Supported: true},
 	}}
 	// Детали capabilities из /api/show.
 	var resp struct {
@@ -169,6 +170,27 @@ func (p *Provider) do(ctx context.Context, method, path string, body any, out an
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
+}
+
+// providerOptionInt извлекает целочисленную опцию из provider_options.
+// Значения приходят из JSON/YAML как float64, int или строка.
+func providerOptionInt(opts map[string]any, key string) (int, bool) {
+	v, ok := opts[key]
+	if !ok {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case float64:
+		return int(n), true
+	case string:
+		var parsed int
+		if _, err := fmt.Sscanf(n, "%d", &parsed); err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
 }
 
 func truncate(s string, n int) string {
@@ -290,6 +312,11 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 	}
 	if req.MaxTokens != 0 {
 		opts["num_predict"] = req.MaxTokens
+	}
+	// provider_options.num_ctx — размер контекстного окна. Без него
+	// Ollama использует ~4096 токенов и молча обрезает длинные промпты.
+	if n, ok := providerOptionInt(req.ProviderOptions, "num_ctx"); ok && n > 0 {
+		opts["num_ctx"] = n
 	}
 	if len(opts) > 0 {
 		body.Options = opts
