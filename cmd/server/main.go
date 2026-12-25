@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"multis-go/internal/api"
+	"multis-go/internal/serverlog"
 	"multis-go/internal/store"
 	"multis-go/internal/webui"
 )
@@ -29,6 +30,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("не удалось инициализировать хранилище: %v", err)
 	}
+	serverlog.Setup(dir)
 
 	srv := api.NewServer(st, *staticDir)
 	if *staticDir == "" {

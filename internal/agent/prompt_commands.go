@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"multis-go/internal/providers"
+	"multis-go/internal/serverlog"
 	"multis-go/internal/store"
 	"multis-go/internal/workspace"
 )
@@ -23,7 +24,33 @@ const promptAnalyzerMinConfidence = 0.8
 const slashHelp = `Доступные команды:
 /help — показать этот список
 /clear — очистить историю сообщений сессии
-/stop — остановить текущий запуск агента`
+/stop — остановить текущий запуск агента
+/clearlog — очистить лог-файл сервера
+/<команда> — выполнить shell-команду напрямую, например /ls -la`
+
+// interfaceCommandNames — slash-команды, обрабатываемые интерфейсом
+// без обращения к LLM. Прочие prompt-ы с '/' в начале считаются
+// явными shell-командами (см. isShellCommandPrompt).
+var interfaceCommandNames = map[string]bool{
+	"help":     true,
+	"clear":    true,
+	"clearlog": true,
+	"stop":     true,
+}
+
+func isInterfaceCommandName(name string) bool {
+	return interfaceCommandNames[name]
+}
+
+// isShellCommandPrompt — prompt вида "/<команда>": первый символ '/',
+// далее не пустая shell-команда. "//" не считается командой.
+func isShellCommandPrompt(prompt string) bool {
+	t := strings.TrimSpace(prompt)
+	if !strings.HasPrefix(t, "/") || strings.HasPrefix(t, "//") {
+		return false
+	}
+	return strings.TrimSpace(strings.TrimPrefix(t, "/")) != ""
+}
 
 // parseSlashCommand выделяет имя slash-команды из prompt-а.
 // Возвращает пустое имя, если prompt не является slash-командой.
@@ -62,6 +89,9 @@ func (m *Manager) runInterfaceCommand(ctx context.Context, sessionID string, ses
 		m.saveSession(*sess)
 		m.drainEvents(sessionID)
 		m.finishCommand(sessionID, sess, "Предыдущая история сообщений очищена")
+	case "clearlog":
+		serverlog.Clear()
+		m.finishCommand(sessionID, sess, "Лог-файл сервера очищен")
 	case "stop":
 		// Отменяем контекст запуска: отложенная функция в runLoop
 		// переведёт сессию в stopped и сохранит маркер в историю.

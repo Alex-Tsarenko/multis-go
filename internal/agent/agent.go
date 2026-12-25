@@ -273,14 +273,20 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 	settings, _ := m.store.LoadSettings()
 	slashName, slashRest := parseSlashCommand(prompt)
 	command := ""
-	if slashName == "" {
-		command = m.detectShellCommand(ctx, sessionID, settings, prompt)
-	}
 	route := "react"
-	if slashName != "" {
+	switch {
+	case isInterfaceCommandName(slashName):
 		route = "slash:" + slashName
-	} else if command != "" {
+	case isShellCommandPrompt(prompt):
+		// '/' в начале prompt-а — явный маркер shell-команды:
+		// всё после '/' выполняется напрямую, минуя анализатор.
+		command = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(prompt), "/"))
 		route = "command"
+	default:
+		command = m.detectShellCommand(ctx, sessionID, settings, prompt)
+		if command != "" {
+			route = "command"
+		}
 	}
 	log.Printf("[agent] run session=%s route=%s prompt=%q", sessionID, route, truncate(strings.TrimSpace(prompt), 200))
 
@@ -300,7 +306,7 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 		}
 	}()
 
-	if slashName != "" {
+	if isInterfaceCommandName(slashName) {
 		m.runInterfaceCommand(ctx, sessionID, &sess, slashName, slashRest)
 		return
 	}
