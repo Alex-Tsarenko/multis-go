@@ -277,7 +277,7 @@ input.grow { flex: 1; }
 }
 .mono { font-family: var(--mono); font-size: 12px; }
 .small { font-size: 12px; }
-.bubble pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow-y: auto; }
+.bubble pre { margin: 8px 0 0; white-space: pre-wrap; word-break: break-all; }
 .tool-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .tool-out { margin-top: 4px; }
 .tool-out pre {
@@ -288,8 +288,6 @@ input.grow { flex: 1; }
   border-radius: 6px;
   white-space: pre-wrap;
   word-break: break-all;
-  max-height: 220px;
-  overflow-y: auto;
   font-size: 11px;
 }
 

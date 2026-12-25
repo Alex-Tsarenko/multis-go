@@ -143,10 +143,6 @@ func (m *Manager) Submit(sessionID, content string) error {
 	if err != nil {
 		return fmt.Errorf("профиль не найден: %w", err)
 	}
-	if _, err := workspace.New(sess.Workspace); err != nil {
-		return fmt.Errorf("рабочая область недоступна: %w", err)
-	}
-
 	r := m.runtime(sessionID)
 	r.mu.Lock()
 	if r.status == StatusRunning || r.status == StatusWaitConfirm {
@@ -159,20 +155,12 @@ func (m *Manager) Submit(sessionID, content string) error {
 
 	m.emit(sessionID, Event{Type: "status", Content: "running"})
 
-	pvdr, err := m.providerFactory(profile.Provider)
-	if err != nil {
-		sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: content})
-		m.saveSession(sess)
-		m.failRun(sessionID, sess, fmt.Errorf("провайдер %s: %w", profile.Provider, err))
-		return err
-	}
-
 	runCtx, cancel := context.WithCancel(context.Background())
 	r.mu.Lock()
 	r.cancel = cancel
 	r.mu.Unlock()
 
-	go m.runLoop(runCtx, sessionID, sess, content, profile, pvdr)
+	go m.runLoop(runCtx, sessionID, sess, content, profile)
 	return nil
 }
 
@@ -276,17 +264,24 @@ func (m *Manager) failRun(sessionID string, sess store.Session, err error) {
 	m.saveAssistant(&sess, "", "error")
 }
 
-// runLoop — основной цикл ReAct. prompt — сообщение пользователя,
-// запускающее этот цикл; добавляется в историю до любого обращения к провайдеру.
-func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, prompt string, profile store.AgentProfile, pvdr providers.Provider) {
-	// check than promt is cli command
-	//todo
-
+// runLoop обрабатывает prompt и сохраняет его перед классификацией и выполнением.
+func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, prompt string, profile store.AgentProfile) {
 	sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: prompt})
 	m.saveSession(sess)
 
+	settings, _ := m.store.LoadSettings()
+	slashName, slashRest := parseSlashCommand(prompt)
+	command := ""
+	if slashName == "" {
+		command = m.detectShellCommand(ctx, sessionID, settings, prompt)
+	}
+
 	ws, err := workspace.New(sess.Workspace)
 	if err != nil {
+		if command != "" {
+			m.failRun(sessionID, sess, err)
+			return
+		}
 		m.failRun(sessionID, sess, err)
 		return
 	}
@@ -297,7 +292,20 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 		}
 	}()
 
-	settings, _ := m.store.LoadSettings()
+	if slashName != "" {
+		m.runInterfaceCommand(ctx, sessionID, &sess, slashName, slashRest)
+		return
+	}
+	if command != "" {
+		m.runDirectCommand(ctx, sessionID, &sess, ws, command)
+		return
+	}
+	pvdr, err := m.providerFactory(profile.Provider)
+	if err != nil {
+		m.failRun(sessionID, sess, fmt.Errorf("провайдер %s: %w", profile.Provider, err))
+		return
+	}
+
 	maxSteps := settings.MaxAgentSteps
 	if maxSteps <= 0 {
 		maxSteps = 20
@@ -591,6 +599,9 @@ func (m *Manager) toProviderMessages(sess *store.Session, profile store.AgentPro
 		case "user":
 			out = append(out, providers.Message{Role: "user", Content: hm.Content})
 		case "assistant":
+			if hm.Status == "command" && !nativeTools {
+				continue
+			}
 			var calls []providers.ToolCall
 			if nativeTools {
 				calls = hm.ToolCalls

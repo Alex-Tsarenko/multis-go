@@ -35,6 +35,45 @@ func New(baseURL string) providers.Provider {
 // ID возвращает идентификатор провайдера.
 func (p *Provider) ID() string { return "ollama" }
 
+// Decide calls Ollama System One for models with the decision capability.
+func (p *Provider) Decide(ctx context.Context, req providers.DecisionRequest) (providers.DecisionResult, error) {
+	type choiceQuestion struct {
+		Type         string            `json:"type"`
+		Instructions string            `json:"instructions"`
+		Criteria     map[string]string `json:"criteria"`
+	}
+	var resp struct {
+		Answers map[string]struct {
+			Type       string  `json:"type"`
+			Choice     string  `json:"choice"`
+			Confidence float64 `json:"confidence"`
+		} `json:"answers"`
+	}
+	body := struct {
+		Model     string                    `json:"model"`
+		State     string                    `json:"state"`
+		Questions map[string]choiceQuestion `json:"questions"`
+	}{
+		Model: req.Model,
+		State: req.State,
+		Questions: map[string]choiceQuestion{
+			"intent": {
+				Type:         "choice",
+				Instructions: req.Question,
+				Criteria:     req.Choices,
+			},
+		},
+	}
+	if err := p.do(ctx, http.MethodPost, "/v1/systemone", body, &resp); err != nil {
+		return providers.DecisionResult{}, err
+	}
+	answer, ok := resp.Answers["intent"]
+	if !ok || answer.Type != "choice" || answer.Choice == "" {
+		return providers.DecisionResult{}, fmt.Errorf("ollama decision: ответ intent отсутствует или невалиден")
+	}
+	return providers.DecisionResult{Choice: answer.Choice, Confidence: answer.Confidence}, nil
+}
+
 // ListModels возвращает список моделей через /api/tags.
 func (p *Provider) ListModels(ctx context.Context) ([]providers.ModelInfo, error) {
 	var resp struct {

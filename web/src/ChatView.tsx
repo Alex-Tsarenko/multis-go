@@ -153,7 +153,7 @@ export function ChatView({ session, agentProfile, hasAgentProfiles, settings, on
         const st = ev.content ?? ''
         setAgentStatus(st)
         if (st === 'done' || st === 'error' || st === 'stopped' || st === 'idle') {
-          setLive([]) // история уже содержит все события запуска
+          setLive([]) // история сессии уже содержит prompt и результаты запуска
           setTimeout(reload, 300)
           setPendingConfirm(null)
         }
@@ -426,7 +426,7 @@ function MessageBlock({ msg, toolResults, showEvent }: {
         const showResults = showEvent('tool_result')
         if (calls.length === 0 || (!showCalls && !showResults)) return null
         return (
-          <details className="steps" open={false}>
+        <details className="steps" open={msg.status === 'command'}>
             <summary>Вызовы инструментов ({calls.length})</summary>
             {calls.map((tc, i) => {
               const res = results.find((t) => t.tool_call_id !== '' && t.tool_call_id === tc.id) ?? results[i]

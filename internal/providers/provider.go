@@ -65,6 +65,25 @@ type ChatRequest struct {
 	ProviderOptions map[string]any
 }
 
+// DecisionRequest — запрос к модели, которая выбирает один из заданных вариантов.
+type DecisionRequest struct {
+	Model    string
+	State    string
+	Question string
+	Choices  map[string]string
+}
+
+// DecisionResult — выбранный вариант и уверенность модели.
+type DecisionResult struct {
+	Choice     string
+	Confidence float64
+}
+
+// DecisionProvider — дополнительный интерфейс провайдера для decision-моделей.
+type DecisionProvider interface {
+	Decide(ctx context.Context, req DecisionRequest) (DecisionResult, error)
+}
+
 // Provider — интерфейс LLM-провайдера.
 type Provider interface {
 	// ID возвращает идентификатор провайдера.
