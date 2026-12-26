@@ -119,6 +119,10 @@ func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, sett
 		log.Printf("[agent] prompt analyzer session=%s skipped reason=not_configured", sessionID)
 		return ""
 	}
+	if !settings.HelperAgents.PromptAnalyzerOn() {
+		log.Printf("[agent] prompt analyzer session=%s skipped reason=disabled", sessionID)
+		return ""
+	}
 	profile, err := m.store.GetAgentProfile(profileID)
 	if err != nil {
 		log.Printf("[agent] prompt analyzer session=%s profile=%s error=%q", sessionID, profileID, err)

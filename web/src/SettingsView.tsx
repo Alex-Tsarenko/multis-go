@@ -91,6 +91,9 @@ export function SettingsView({ settings, onSaved }: Props) {
   const ha = form.helper_agents ?? { prompt_analyzer: '', command_checker: '' }
   const setHelper = (k: keyof typeof ha, v: string) =>
     setForm({ ...form, helper_agents: { ...ha, [k]: v } })
+  const analyzerOn = ha.prompt_analyzer_enabled !== false
+  const setAnalyzerOn = (v: boolean) =>
+    setForm({ ...form, helper_agents: { ...ha, prompt_analyzer_enabled: v } })
 
   // Есть ли у модели профиля capability (например, "decision").
   // Если провайдер не сообщает capabilities — считаем, что данных нет.
@@ -146,8 +149,14 @@ export function SettingsView({ settings, onSaved }: Props) {
       <h3>Вспомогательные агенты</h3>
       <p className="muted small">Профили агентов, которые помогают основному агенту внутри запуска</p>
       <div className="inline wide">
+        <label className="checkbox">
+          <input type="checkbox" checked={analyzerOn} onChange={(e) => setAnalyzerOn(e.target.checked)} />
+          Анализ prompt-а
+        </label>
+      </div>
+      <div className="inline wide">
         <label htmlFor="helper-prompt-analyzer">Анализ prompt-а пользователя</label>
-        <select id="helper-prompt-analyzer" value={ha.prompt_analyzer}
+        <select id="helper-prompt-analyzer" value={ha.prompt_analyzer} disabled={!analyzerOn}
           onChange={(e) => setHelper('prompt_analyzer', e.target.value)}>
           {profileOptions(profiles, ha.prompt_analyzer, (p) => !hasCapability(p, 'decision'))}
         </select>

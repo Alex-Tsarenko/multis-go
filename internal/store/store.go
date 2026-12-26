@@ -53,8 +53,16 @@ type Settings struct {
 type HelperAgents struct {
 	// PromptAnalyzer — агент, анализирующий prompt-ы пользователя.
 	PromptAnalyzer string `yaml:"prompt_analyzer,omitempty" json:"prompt_analyzer"`
+	// PromptAnalyzerEnabled — включает/выключает анализ prompt-ов.
+	// nil означает «включён» (поведение по умолчанию для старых настроек).
+	PromptAnalyzerEnabled *bool `yaml:"prompt_analyzer_enabled,omitempty" json:"prompt_analyzer_enabled"`
 	// CommandChecker — агент, проверяющий shell-команды на угрозы.
 	CommandChecker string `yaml:"command_checker,omitempty" json:"command_checker"`
+}
+
+// PromptAnalyzerOn возвращает, включён ли анализ prompt-ов.
+func (h HelperAgents) PromptAnalyzerOn() bool {
+	return h.PromptAnalyzerEnabled == nil || *h.PromptAnalyzerEnabled
 }
 
 // DisplayFilters — какие типы событий показывать в интерфейсе.

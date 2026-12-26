@@ -82,6 +82,7 @@ export interface Settings {
   max_agent_steps: number
   helper_agents: {
     prompt_analyzer: string
+    prompt_analyzer_enabled?: boolean | null
     command_checker: string
   }
 }
