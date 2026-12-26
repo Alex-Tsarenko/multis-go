@@ -8,6 +8,20 @@ import { SettingsView } from './SettingsView'
 
 type View = 'chat' | 'session_templates' | 'settings'
 
+interface ShellCommand {
+  cmd: string
+  desc: string
+  view: View
+  openSessions?: boolean
+}
+
+const SHELL_COMMANDS: ShellCommand[] = [
+  { cmd: '/settings', desc: 'Настройки', view: 'settings' },
+  { cmd: '/session templates', desc: 'Шаблоны сессий', view: 'session_templates' },
+  { cmd: '/list', desc: 'Список сессий', view: 'chat', openSessions: true },
+  { cmd: '/chat', desc: 'Вернуться в чат', view: 'chat' },
+]
+
 export default function App() {
   const [view, setView] = useState<View>('chat')
   const [sessionTemplates, setSessionTemplates] = useState<SessionTemplate[]>([])
@@ -17,6 +31,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
   const [showNewSession, setShowNewSession] = useState(false)
+  const [showSessions, setShowSessions] = useState(false)
   const [pickedSessionTemplate, setPickedSessionTemplate] = useState('')
 
   const refreshSessionTemplates = useCallback(() => {
@@ -28,9 +43,33 @@ export default function App() {
 
   useEffect(() => {
     refreshSessionTemplates()
-    refreshSessions()
+    // При загрузке (обновление страницы, рестарт сервера) открываем последнюю сессию.
+    api.sessions()
+      .then((s) => {
+        const list = s ?? []
+        setSessions(list)
+        const latest = list.reduce<Session | null>(
+          (acc, x) => (acc === null || x.created_at > acc.created_at ? x : acc),
+          null,
+        )
+        if (latest) openSession(latest.id)
+      })
+      .catch((e) => setError(e.message))
     api.settings().then(setSettings).catch(() => {})
-  }, [refreshSessionTemplates, refreshSessions])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSessionTemplates])
+
+  // Escape: закрыть верхний слой (модалка, поповер сессий), иначе — вернуться в чат.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (showNewSession) { setShowNewSession(false); return }
+      if (showSessions) { setShowSessions(false); return }
+      if (view !== 'chat') setView('chat')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showNewSession, showSessions, view])
 
   const openSession = async (id: string) => {
     log('ui', 'openSession', { id })
@@ -85,25 +124,43 @@ export default function App() {
 
   const enabledSessionTemplates = sessionTemplates.filter((t) => t.enabled)
 
-  return (
-    <div className="app">
-      <aside className="sidebar">
-        <h1><span className="logo-full">multis-go</span><span className="logo-mini">m.</span></h1>
-        <nav aria-label="Разделы">
-          <button className={view === 'chat' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'chat' }); setView('chat') }}>
-            <span className="nav-ico" aria-hidden="true">▤</span><span className="nav-label">Чат</span>
-          </button>
-          <button className={view === 'session_templates' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'session_templates' }); setView('session_templates'); refreshSessionTemplates() }}>
-            <span className="nav-ico" aria-hidden="true">◈</span><span className="nav-label">Шаблоны сессий</span>
-          </button>
-          <button className={view === 'settings' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'settings' }); setView('settings') }}>
-            <span className="nav-ico" aria-hidden="true">⚙</span><span className="nav-label">Настройки</span>
-          </button>
-        </nav>
-        {view === 'chat' && (
-          <div className="sessions">
-            <div className="section-title">Сессии</div>
-            <button className="primary new-session-btn" onClick={() => { setPickedSessionTemplate(''); setShowNewSession(true) }}>
+  // Команды вида "/settings" выполняются локально, без отправки агенту.
+  // Допускается однозначный префикс (например, "/sett" → "/settings").
+  const runShellCommand = (input: string): boolean => {
+    const text = input.trim().toLowerCase()
+    let cmd = SHELL_COMMANDS.find((c) => c.cmd === text)
+    if (!cmd) {
+      const matches = SHELL_COMMANDS.filter((c) => c.cmd.startsWith(text))
+      if (matches.length === 1) cmd = matches[0]
+    }
+    if (!cmd) return false
+    log('ui', 'shellCommand', { cmd: cmd.cmd })
+    setView(cmd.view)
+    if (cmd.view === 'session_templates') refreshSessionTemplates()
+    if (cmd.openSessions) setShowSessions(true)
+    return true
+  }
+
+  // Кнопка «+» и поповер сессий рендерятся внутри поля ввода чата.
+  const sessionsMenu = (
+    <>
+      <button
+        className="composer-add"
+        onClick={() => setShowSessions((v) => !v)}
+        aria-label="Сессии"
+        aria-expanded={showSessions}
+        title="Сессии"
+      >
+        +
+      </button>
+      {showSessions && (
+        <>
+          <div className="popover-backdrop" onClick={() => setShowSessions(false)} />
+          <div className="sessions-pop" role="menu" aria-label="Сессии">
+            <button
+              className="primary new-session-btn"
+              onClick={() => { setShowSessions(false); setPickedSessionTemplate(''); setShowNewSession(true) }}
+            >
               + Новая сессия
             </button>
             {sessions.length === 0 && (
@@ -111,19 +168,35 @@ export default function App() {
             )}
             {sessions.map((s) => (
               <div key={s.id} className={`session-item ${current?.id === s.id ? 'active' : ''}`}>
-                <span onClick={() => openSession(s.id)} title={s.workspace}>{s.id.slice(-6)} · {templateName(sessionTemplates, s.template_id)}</span>
+                <span onClick={() => { setShowSessions(false); openSession(s.id) }} title={s.workspace}>{s.id.slice(-6)} · {templateName(sessionTemplates, s.template_id)}</span>
                 <button className="danger" onClick={() => deleteSession(s.id)} aria-label={`Удалить сессию ${s.id.slice(-6)}`}>×</button>
               </div>
             ))}
           </div>
-        )}
-      </aside>
+        </>
+      )}
+    </>
+  )
+
+  return (
+    <div className="app">
       <main className="main">
         <div className="project-bar">
-          <span className="pf-path" title={settings?.workspace || 'домашний каталог'}>
+          {view !== 'chat' && (
+            <button onClick={() => { log('ui', 'nav', { view: 'chat' }); setView('chat') }} aria-label="Вернуться в чат">
+              ‹ Чат
+            </button>
+          )}
+          <span
+            className="pf-path"
+            title={`${settings?.workspace || '~'} — нажмите, чтобы выбрать папку`}
+            onClick={selectFolder}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectFolder() } }}
+          >
             {settings?.workspace || '~'}
           </span>
-          <button onClick={selectFolder} aria-label="Выбрать папку проекта">Выбрать</button>
         </div>
         {error && <div className="error-banner" onClick={() => setError('')}>{error}</div>}
         {view === 'chat' && (
@@ -132,15 +205,27 @@ export default function App() {
             template={sessionTemplates.find((t) => t.id === current?.template_id)}
             hasSessionTemplates={enabledSessionTemplates.length > 0}
             settings={settings}
+            shellCommands={SHELL_COMMANDS}
+            onShellCommand={runShellCommand}
+            sessionsMenu={sessionsMenu}
             onSessionUpdate={(s) => { setCurrent(s); refreshSessions() }}
             onError={setError}
           />
         )}
         {view === 'session_templates' && <SessionTemplatesView sessionTemplates={sessionTemplates} onChanged={refreshSessionTemplates} />}
         {view === 'settings' && settings && (
-          <SettingsView settings={settings} onSaved={(s) => setSettings(s)} />
+          <SettingsView settings={settings} onSaved={(s) => setSettings(s)} onExit={() => setView('chat')} />
         )}
       </main>
+
+      <button
+        className="settings-fab"
+        onClick={() => { log('ui', 'nav', { view: 'settings' }); setView('settings') }}
+        aria-label="Настройки"
+        title="Настройки"
+      >
+        ⚙
+      </button>
 
       {showNewSession && (
         <div className="modal-backdrop" onClick={() => setShowNewSession(false)}>

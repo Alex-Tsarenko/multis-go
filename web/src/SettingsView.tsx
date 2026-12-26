@@ -6,9 +6,10 @@ import type { SessionTemplate, ProviderInfo, Settings } from './types'
 interface Props {
   settings: Settings
   onSaved: (s: Settings) => void
+  onExit: () => void
 }
 
-export function SettingsView({ settings, onSaved }: Props) {
+export function SettingsView({ settings, onSaved, onExit }: Props) {
   const [form, setForm] = useState<Settings>(settings)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
   const [templates, setTemplates] = useState<SessionTemplate[]>([])
@@ -67,6 +68,7 @@ export function SettingsView({ settings, onSaved }: Props) {
     log('ui', 'cancelSettings')
     setForm(JSON.parse(JSON.stringify(settings)))
     setError('')
+    onExit()
   }
 
   const saveKey = async (provider: string) => {

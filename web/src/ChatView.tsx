@@ -8,6 +8,9 @@ interface Props {
   template: SessionTemplate | undefined
   hasSessionTemplates: boolean
   settings: Settings | null
+  shellCommands: { cmd: string; desc: string }[]
+  onShellCommand: (input: string) => boolean
+  sessionsMenu?: React.ReactNode
   onSessionUpdate: (s: Session) => void
   onError: (msg: string) => void
 }
@@ -60,7 +63,7 @@ function statusLabel(s: string): string {
   return STATUS_LABELS[s] ?? s
 }
 
-export function ChatView({ session, template, hasSessionTemplates, settings, onSessionUpdate, onError }: Props) {
+export function ChatView({ session, template, hasSessionTemplates, settings, shellCommands, onShellCommand, sessionsMenu, onSessionUpdate, onError }: Props) {
   const [messages, setMessages] = useState<HistoryMessage[]>([])
   const [live, setLive] = useState<LiveEvent[]>([])
   const [input, setInput] = useState('')
@@ -78,6 +81,12 @@ export function ChatView({ session, template, hasSessionTemplates, settings, onS
     const key = FILTER_BY_TYPE[type]
     return key ? filters[key] !== false : true
   }, [filters])
+
+  // Автодополнение shell-команд при вводе текста, начинающегося с '/'.
+  const cmdQuery = input.startsWith('/') ? input.trim().toLowerCase() : null
+  const cmdSuggestions = cmdQuery === null
+    ? []
+    : shellCommands.filter((c) => c.cmd.startsWith(cmdQuery))
 
   // Загрузка истории и SSE-подписка при смене сессии.
   useEffect(() => {
@@ -201,9 +210,21 @@ export function ChatView({ session, template, hasSessionTemplates, settings, onS
     }
   }
 
+  const runCommand = (text: string) => {
+    const t = text.trim()
+    setInput('')
+    if (!t.startsWith('/') || !onShellCommand(t)) {
+      onError(`Неизвестная команда: ${t}`)
+    }
+  }
+
   const send = async () => {
     if (!session || !input.trim()) return
     const content = input.trim()
+    if (content.startsWith('/')) {
+      runCommand(content)
+      return
+    }
     log('ui', 'sendMessage', { session: session.id, len: content.length })
     setInput('')
     try {
@@ -242,7 +263,36 @@ export function ChatView({ session, template, hasSessionTemplates, settings, onS
     return (
       <div className="empty">
         <p>Выберите сессию или создайте новую.</p>
-        {!hasSessionTemplates && <p>Сначала создайте шаблон сессии во вкладке «Шаблоны сессий».</p>}
+        {!hasSessionTemplates && <p>Сначала создайте шаблон сессии — например, командой /session templates.</p>}
+        <div className="cmd-wrap">
+          {cmdSuggestions.length > 0 && (
+            <div className="cmd-suggest" role="listbox" aria-label="Команды">
+              {cmdSuggestions.map((c) => (
+                <button key={c.cmd} type="button" className="cmd-item" onClick={() => setInput(c.cmd)}>
+                  <span className="mono">{c.cmd}</span>
+                  <span className="cmd-desc muted">{c.desc}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="cmd-bar">
+            {sessionsMenu}
+            <span className="cmd-prompt" aria-hidden="true">›</span>
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  const t = input.trim()
+                  if (t.startsWith('/')) runCommand(t)
+                }
+              }}
+              placeholder="Команда: /settings, /session templates"
+              aria-label="Команда"
+            />
+          </div>
+        </div>
       </div>
     )
   }
@@ -270,22 +320,6 @@ export function ChatView({ session, template, hasSessionTemplates, settings, onS
 
   return (
     <div className="chat">
-      <div className="chat-header">
-        <div className="chat-title">
-          <span className="chat-name">Сессия …{session.id.slice(-8)}</span>
-          <span className={`status-badge st-${runStatus === 'waiting_confirm' ? 'waiting' : runStatus}`}>
-            {statusLabel(runStatus)}
-          </span>
-        </div>
-        <div className="chat-meta muted">
-          {template ? `${template.name} · ${template.provider}/${template.model}` : ''}
-          {session.workspace && <span className="chat-ws" title={session.workspace}> · {session.workspace}</span>}
-        </div>
-        {running && (
-          <button className="danger chat-stop" onClick={stop} aria-label="Остановить запуск">■ Стоп</button>
-        )}
-      </div>
-
       <div className="messages" ref={messagesRef} onScroll={onMessagesScroll}>
         {blocks.map((b) => (
           <MessageBlock key={b.key} msg={b.msg} toolResults={b.tools} showEvent={showEvent} />
@@ -302,7 +336,19 @@ export function ChatView({ session, template, hasSessionTemplates, settings, onS
         <button className="scroll-bottom" onClick={scrollToBottom} aria-label="Прокрутить вниз">↓</button>
       )}
 
+      <div className="chat-bottom">
       <div className="composer">
+        {sessionsMenu}
+        {cmdSuggestions.length > 0 && (
+          <div className="cmd-suggest" role="listbox" aria-label="Команды">
+            {cmdSuggestions.map((c) => (
+              <button key={c.cmd} type="button" className="cmd-item" onClick={() => setInput(c.cmd)}>
+                <span className="mono">{c.cmd}</span>
+                <span className="cmd-desc muted">{c.desc}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -315,6 +361,23 @@ export function ChatView({ session, template, hasSessionTemplates, settings, onS
         <button className="primary" onClick={send} disabled={!input.trim() || busy} aria-label="Отправить сообщение">
           Отправить
         </button>
+      </div>
+
+      <div className="chat-header">
+        <div className="chat-title">
+          <span className="chat-name">Сессия …{session.id.slice(-8)}</span>
+          <span className={`status-badge st-${runStatus === 'waiting_confirm' ? 'waiting' : runStatus}`}>
+            {statusLabel(runStatus)}
+          </span>
+        </div>
+        <div className="chat-meta muted">
+          {template ? `${template.name} · ${template.provider}/${template.model}` : ''}
+          {session.workspace && <span className="chat-ws" title={session.workspace}> · {session.workspace}</span>}
+        </div>
+        {running && (
+          <button className="danger chat-stop" onClick={stop} aria-label="Остановить запуск">■ Стоп</button>
+        )}
+      </div>
       </div>
     </div>
   )
