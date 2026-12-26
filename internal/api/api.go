@@ -14,17 +14,17 @@ import (
 	"strings"
 	"time"
 
-	"multis-go/internal/agent"
 	"multis-go/internal/params"
 	"multis-go/internal/providers"
 	"multis-go/internal/providers/factory"
+	"multis-go/internal/run"
 	"multis-go/internal/store"
 )
 
 // Server — HTTP-сервер приложения.
 type Server struct {
 	store     *store.Store
-	agent     *agent.Manager
+	runner    *run.Manager
 	mux       *http.ServeMux
 	staticDir string
 	staticFS  http.FileSystem
@@ -42,16 +42,16 @@ func NewServer(st *store.Store, staticDir string) *Server {
 		}
 		return factory.New(providerID, keys)
 	}
-	s.agent = agent.NewManager(st, pf)
+	s.runner = run.NewManager(st, pf)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/providers", s.listProviders)
-	mux.HandleFunc("GET /api/agent_profiles", s.listAgentProfiles)
-	mux.HandleFunc("POST /api/agent_profiles", s.createAgentProfile)
-	mux.HandleFunc("GET /api/agent_profiles/{id}", s.getAgentProfile)
-	mux.HandleFunc("PUT /api/agent_profiles/{id}", s.updateAgentProfile)
-	mux.HandleFunc("DELETE /api/agent_profiles/{id}", s.deleteAgentProfile)
+	mux.HandleFunc("GET /api/session_templates", s.listSessionTemplates)
+	mux.HandleFunc("POST /api/session_templates", s.createSessionTemplate)
+	mux.HandleFunc("GET /api/session_templates/{id}", s.getSessionTemplate)
+	mux.HandleFunc("PUT /api/session_templates/{id}", s.updateSessionTemplate)
+	mux.HandleFunc("DELETE /api/session_templates/{id}", s.deleteSessionTemplate)
 	mux.HandleFunc("GET /api/providers/{id}/models", s.listModels)
 	mux.HandleFunc("GET /api/providers/{id}/models/{model}/params", s.modelParams)
 	mux.HandleFunc("GET /api/keys/{provider}", s.getKey)
@@ -77,8 +77,8 @@ func NewServer(st *store.Store, staticDir string) *Server {
 // Handler возвращает http.Handler сервера.
 func (s *Server) Handler() http.Handler { return s.mux }
 
-// Agent возвращает менеджер агента.
-func (s *Server) Agent() *agent.Manager { return s.agent }
+// Runner возвращает менеджер запусков.
+func (s *Server) Runner() *run.Manager { return s.runner }
 
 // SetStaticFS задаёт файловую систему для раздачи SPA (например, embed.FS).
 func (s *Server) SetStaticFS(fs http.FileSystem) { s.staticFS = fs }
@@ -131,69 +131,69 @@ func (s *Server) listProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) listAgentProfiles(w http.ResponseWriter, r *http.Request) {
-	profiles, err := s.store.LoadAgentProfiles()
+func (s *Server) listSessionTemplates(w http.ResponseWriter, r *http.Request) {
+	templates, err := s.store.LoadSessionTemplates()
 	if err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, profiles)
+	writeJSON(w, 200, templates)
 }
 
-func (s *Server) getAgentProfile(w http.ResponseWriter, r *http.Request) {
-	p, err := s.store.GetAgentProfile(r.PathValue("id"))
+func (s *Server) getSessionTemplate(w http.ResponseWriter, r *http.Request) {
+	t, err := s.store.GetSessionTemplate(r.PathValue("id"))
 	if err != nil {
 		writeError(w, 404, err.Error())
 		return
 	}
-	writeJSON(w, 200, p)
+	writeJSON(w, 200, t)
 }
 
-func (s *Server) createAgentProfile(w http.ResponseWriter, r *http.Request) {
-	var p store.AgentProfile
-	if err := decodeBody(r, &p); err != nil {
+func (s *Server) createSessionTemplate(w http.ResponseWriter, r *http.Request) {
+	var t store.SessionTemplate
+	if err := decodeBody(r, &t); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
 	}
-	if p.ID == "" {
-		p.ID = newID()
+	if t.ID == "" {
+		t.ID = newID()
 	}
-	if p.Name == "" || p.Provider == "" || p.Model == "" {
+	if t.Name == "" || t.Provider == "" || t.Model == "" {
 		writeError(w, 400, "name, provider и model обязательны")
 		return
 	}
-	p.Enabled = true
-	if err := s.store.UpsertAgentProfile(p); err != nil {
+	t.Enabled = true
+	if err := s.store.UpsertSessionTemplate(t); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 201, p)
+	writeJSON(w, 201, t)
 }
 
-func (s *Server) updateAgentProfile(w http.ResponseWriter, r *http.Request) {
-	var p store.AgentProfile
-	if err := decodeBody(r, &p); err != nil {
+func (s *Server) updateSessionTemplate(w http.ResponseWriter, r *http.Request) {
+	var t store.SessionTemplate
+	if err := decodeBody(r, &t); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
 	}
-	p.ID = r.PathValue("id")
-	if _, err := s.store.GetAgentProfile(p.ID); err != nil {
-		writeError(w, 404, "профиль не найден")
+	t.ID = r.PathValue("id")
+	if _, err := s.store.GetSessionTemplate(t.ID); err != nil {
+		writeError(w, 404, "шаблон не найден")
 		return
 	}
-	if p.Name == "" || p.Provider == "" || p.Model == "" {
+	if t.Name == "" || t.Provider == "" || t.Model == "" {
 		writeError(w, 400, "name, provider и model обязательны")
 		return
 	}
-	if err := s.store.UpsertAgentProfile(p); err != nil {
+	if err := s.store.UpsertSessionTemplate(t); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, p)
+	writeJSON(w, 200, t)
 }
 
-func (s *Server) deleteAgentProfile(w http.ResponseWriter, r *http.Request) {
-	if err := s.store.DeleteAgentProfile(r.PathValue("id")); err != nil {
+func (s *Server) deleteSessionTemplate(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteSessionTemplate(r.PathValue("id")); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
@@ -274,19 +274,19 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		AgentProfileID string `json:"profile_id"`
+		SessionTemplateID string `json:"template_id"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		writeError(w, 400, "невалидный JSON")
 		return
 	}
-	profile, err := s.store.GetAgentProfile(body.AgentProfileID)
+	template, err := s.store.GetSessionTemplate(body.SessionTemplateID)
 	if err != nil {
-		writeError(w, 404, "профиль не найден")
+		writeError(w, 404, "шаблон не найден")
 		return
 	}
-	if !profile.Enabled {
-		writeError(w, 400, "профиль отключён")
+	if !template.Enabled {
+		writeError(w, 400, "шаблон отключён")
 		return
 	}
 	settings, err := s.store.LoadSettings()
@@ -299,10 +299,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		workspace, _ = os.UserHomeDir()
 	}
 	sess := store.Session{
-		ID:             newID(),
-		AgentProfileID: body.AgentProfileID,
-		Workspace:      workspace,
-		CreatedAt:      time.Now().Format(time.RFC3339),
+		ID:                newID(),
+		SessionTemplateID: body.SessionTemplateID,
+		Workspace:         workspace,
+		CreatedAt:         time.Now().Format(time.RFC3339),
 	}
 	if err := s.store.SaveSession(sess); err != nil {
 		writeError(w, 500, err.Error())
@@ -320,15 +320,15 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, sess)
 }
 
-// sessionState возвращает состояние агента и ожидающее подтверждение.
+// sessionState возвращает состояние запуска и ожидающее подтверждение.
 func (s *Server) sessionState(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.store.LoadSession(r.PathValue("id")); err != nil {
 		writeError(w, 404, "сессия не найдена")
 		return
 	}
 	writeJSON(w, 200, map[string]any{
-		"agent_status": string(s.agent.Status(r.PathValue("id"))),
-		"pending":      s.agent.Pending(r.PathValue("id")),
+		"status":  string(s.runner.Status(r.PathValue("id"))),
+		"pending": s.runner.Pending(r.PathValue("id")),
 	})
 }
 
@@ -338,7 +338,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "сессия не найдена")
 		return
 	}
-	s.agent.Remove(id)
+	s.runner.Remove(id)
 	if err := s.store.DeleteSession(id); err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -355,7 +355,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionID := r.PathValue("id")
-	if err := s.agent.Submit(sessionID, body.Content); err != nil {
+	if err := s.runner.Submit(sessionID, body.Content); err != nil {
 		code := 409
 		if _, serr := s.store.LoadSession(sessionID); serr != nil {
 			code = 404
@@ -381,11 +381,11 @@ func (s *Server) sessionEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ch, unsub := s.agent.Subscribe(sessionID)
+	ch, unsub := s.runner.Subscribe(sessionID)
 	defer unsub()
 
 	// Статус-пинг при подключении.
-	fmt.Fprintf(w, "event: status\ndata: {\"type\":\"status\",\"content\":%q}\n\n", string(s.agent.Status(sessionID)))
+	fmt.Fprintf(w, "event: status\ndata: {\"type\":\"status\",\"content\":%q}\n\n", string(s.runner.Status(sessionID)))
 	flusher.Flush()
 
 	ticker := time.NewTicker(15 * time.Second)
@@ -416,7 +416,7 @@ func (s *Server) confirmAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "невалидный JSON")
 		return
 	}
-	if err := s.agent.Confirm(r.PathValue("id"), body.Approved); err != nil {
+	if err := s.runner.Confirm(r.PathValue("id"), body.Approved); err != nil {
 		writeError(w, 409, err.Error())
 		return
 	}
@@ -424,7 +424,7 @@ func (s *Server) confirmAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
-	s.agent.Stop(r.PathValue("id"))
+	s.runner.Stop(r.PathValue("id"))
 	writeJSON(w, 200, map[string]string{"status": "stopped"})
 }
 

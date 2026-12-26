@@ -1,36 +1,36 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { log } from './log'
-import type { AgentProfile, Session, Settings } from './types'
+import type { SessionTemplate, Session, Settings } from './types'
 import { ChatView } from './ChatView'
-import { AgentProfilesView } from './AgentProfilesView'
+import { SessionTemplatesView } from './SessionTemplatesView'
 import { SettingsView } from './SettingsView'
 
-type View = 'chat' | 'agent_profiles' | 'settings'
+type View = 'chat' | 'session_templates' | 'settings'
 
 export default function App() {
   const [view, setView] = useState<View>('chat')
-  const [agentProfiles, setAgentProfiles] = useState<AgentProfile[]>([])
+  const [sessionTemplates, setSessionTemplates] = useState<SessionTemplate[]>([])
   const [sessions, setSessions] = useState<Session[]>([])
   const [current, setCurrent] = useState<Session | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
   const [showNewSession, setShowNewSession] = useState(false)
-  const [pickedAgentProfile, setPickedAgentProfile] = useState('')
+  const [pickedSessionTemplate, setPickedSessionTemplate] = useState('')
 
-  const refreshAgentProfiles = useCallback(() => {
-    api.agentProfiles().then((p) => setAgentProfiles(p ?? [])).catch((e) => setError(e.message))
+  const refreshSessionTemplates = useCallback(() => {
+    api.sessionTemplates().then((t) => setSessionTemplates(t ?? [])).catch((e) => setError(e.message))
   }, [])
   const refreshSessions = useCallback(() => {
     api.sessions().then((s) => setSessions(s ?? [])).catch((e) => setError(e.message))
   }, [])
 
   useEffect(() => {
-    refreshAgentProfiles()
+    refreshSessionTemplates()
     refreshSessions()
     api.settings().then(setSettings).catch(() => {})
-  }, [refreshAgentProfiles, refreshSessions])
+  }, [refreshSessionTemplates, refreshSessions])
 
   const openSession = async (id: string) => {
     log('ui', 'openSession', { id })
@@ -42,12 +42,12 @@ export default function App() {
     }
   }
 
-  const newAgent = async (agentProfileId: string) => {
-    if (creating || !agentProfileId) return
-    log('ui', 'newAgent', { agentProfileId })
+  const newSession = async (templateId: string) => {
+    if (creating || !templateId) return
+    log('ui', 'newSession', { templateId })
     setCreating(true)
     try {
-      const s = await api.createSession(agentProfileId)
+      const s = await api.createSession(templateId)
       await refreshSessions()
       setCurrent(s)
       setView('chat')
@@ -83,7 +83,7 @@ export default function App() {
     }
   }
 
-  const enabledAgentProfiles = agentProfiles.filter((p) => p.enabled)
+  const enabledSessionTemplates = sessionTemplates.filter((t) => t.enabled)
 
   return (
     <div className="app">
@@ -93,8 +93,8 @@ export default function App() {
           <button className={view === 'chat' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'chat' }); setView('chat') }}>
             <span className="nav-ico" aria-hidden="true">▤</span><span className="nav-label">Чат</span>
           </button>
-          <button className={view === 'agent_profiles' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'agent_profiles' }); setView('agent_profiles'); refreshAgentProfiles() }}>
-            <span className="nav-ico" aria-hidden="true">◈</span><span className="nav-label">Профили агентов</span>
+          <button className={view === 'session_templates' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'session_templates' }); setView('session_templates'); refreshSessionTemplates() }}>
+            <span className="nav-ico" aria-hidden="true">◈</span><span className="nav-label">Шаблоны сессий</span>
           </button>
           <button className={view === 'settings' ? 'active' : ''} onClick={() => { log('ui', 'nav', { view: 'settings' }); setView('settings') }}>
             <span className="nav-ico" aria-hidden="true">⚙</span><span className="nav-label">Настройки</span>
@@ -102,17 +102,17 @@ export default function App() {
         </nav>
         {view === 'chat' && (
           <div className="sessions">
-            <div className="section-title">Агенты</div>
-            <button className="primary new-session-btn" onClick={() => { setPickedAgentProfile(''); setShowNewSession(true) }}>
-              + Новый агент
+            <div className="section-title">Сессии</div>
+            <button className="primary new-session-btn" onClick={() => { setPickedSessionTemplate(''); setShowNewSession(true) }}>
+              + Новая сессия
             </button>
             {sessions.length === 0 && (
-              <div className="empty-state small">Нет агентов</div>
+              <div className="empty-state small">Нет сессий</div>
             )}
             {sessions.map((s) => (
               <div key={s.id} className={`session-item ${current?.id === s.id ? 'active' : ''}`}>
-                <span onClick={() => openSession(s.id)} title={s.workspace}>{s.id.slice(-6)} · {agentProfileName(agentProfiles, s.profile_id)}</span>
-                <button className="danger" onClick={() => deleteSession(s.id)} aria-label={`Удалить агента ${s.id.slice(-6)}`}>×</button>
+                <span onClick={() => openSession(s.id)} title={s.workspace}>{s.id.slice(-6)} · {templateName(sessionTemplates, s.template_id)}</span>
+                <button className="danger" onClick={() => deleteSession(s.id)} aria-label={`Удалить сессию ${s.id.slice(-6)}`}>×</button>
               </div>
             ))}
           </div>
@@ -129,14 +129,14 @@ export default function App() {
         {view === 'chat' && (
           <ChatView
             session={current}
-            agentProfile={agentProfiles.find((p) => p.id === current?.profile_id)}
-            hasAgentProfiles={enabledAgentProfiles.length > 0}
+            template={sessionTemplates.find((t) => t.id === current?.template_id)}
+            hasSessionTemplates={enabledSessionTemplates.length > 0}
             settings={settings}
             onSessionUpdate={(s) => { setCurrent(s); refreshSessions() }}
             onError={setError}
           />
         )}
-        {view === 'agent_profiles' && <AgentProfilesView agentProfiles={agentProfiles} onChanged={refreshAgentProfiles} />}
+        {view === 'session_templates' && <SessionTemplatesView sessionTemplates={sessionTemplates} onChanged={refreshSessionTemplates} />}
         {view === 'settings' && settings && (
           <SettingsView settings={settings} onSaved={(s) => setSettings(s)} />
         )}
@@ -148,45 +148,45 @@ export default function App() {
             className="modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Новый агент"
+            aria-label="Новая сессия"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => { if (e.key === 'Escape') setShowNewSession(false) }}
           >
             <div className="modal-head">
-              <h3>Новый агент</h3>
+              <h3>Новая сессия</h3>
               <button className="danger" onClick={() => setShowNewSession(false)} aria-label="Закрыть">×</button>
             </div>
-            {enabledAgentProfiles.length === 0 ? (
+            {enabledSessionTemplates.length === 0 ? (
               <div className="empty-state">
-                Нет включённых профилей агентов.
-                <button onClick={() => { setShowNewSession(false); setView('agent_profiles'); refreshAgentProfiles() }}>
-                  Открыть профили агентов
+                Нет включённых шаблонов сессий.
+                <button onClick={() => { setShowNewSession(false); setView('session_templates'); refreshSessionTemplates() }}>
+                  Открыть шаблоны сессий
                 </button>
               </div>
             ) : (
               <>
-                <div className="modal-list" role="radiogroup" aria-label="Профиль агента">
-                  {enabledAgentProfiles.map((p) => (
-                    <label key={p.id} className={`modal-profile${pickedAgentProfile === p.id ? ' selected' : ''}`}>
+                <div className="modal-list" role="radiogroup" aria-label="Шаблон сессии">
+                  {enabledSessionTemplates.map((t) => (
+                    <label key={t.id} className={`modal-template${pickedSessionTemplate === t.id ? ' selected' : ''}`}>
                       <input
                         type="radio"
-                        name="new-agent-profile"
-                        checked={pickedAgentProfile === p.id}
-                        onChange={() => setPickedAgentProfile(p.id)}
+                        name="new-session-template"
+                        checked={pickedSessionTemplate === t.id}
+                        onChange={() => setPickedSessionTemplate(t.id)}
                       />
-                      <span className="mp-name">{p.name}</span>
-                      <span className="mp-meta muted mono">{p.provider} / {p.model}</span>
+                      <span className="mp-name">{t.name}</span>
+                      <span className="mp-meta muted mono">{t.provider} / {t.model}</span>
                     </label>
                   ))}
                 </div>
                 <div className="modal-actions">
-                  <button onClick={() => { setShowNewSession(false); setView('agent_profiles'); refreshAgentProfiles() }}>
-                    Управление профилями агентов
+                  <button onClick={() => { setShowNewSession(false); setView('session_templates'); refreshSessionTemplates() }}>
+                    Управление шаблонами сессий
                   </button>
                   <button
                     className="primary"
-                    disabled={!pickedAgentProfile || creating}
-                    onClick={() => newAgent(pickedAgentProfile)}
+                    disabled={!pickedSessionTemplate || creating}
+                    onClick={() => newSession(pickedSessionTemplate)}
                   >
                     {creating ? 'Создание…' : 'Создать'}
                   </button>
@@ -200,6 +200,6 @@ export default function App() {
   )
 }
 
-function agentProfileName(agentProfiles: AgentProfile[], id: string): string {
-  return agentProfiles.find((p) => p.id === id)?.name ?? id.slice(-6)
+function templateName(sessionTemplates: SessionTemplate[], id: string): string {
+  return sessionTemplates.find((t) => t.id === id)?.name ?? id.slice(-6)
 }

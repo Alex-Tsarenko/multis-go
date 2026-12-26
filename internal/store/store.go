@@ -13,18 +13,18 @@ import (
 	"multis-go/internal/providers"
 )
 
-// AgentProfile — профиль модели: провайдер + модель + параметры.
-type AgentProfile struct {
-	ID       string             `yaml:"id" json:"id"`
-	Name     string             `yaml:"name" json:"name"`
-	Provider string             `yaml:"provider" json:"provider"`
-	Model    string             `yaml:"model" json:"model"`
-	Enabled  bool               `yaml:"enabled" json:"enabled"`
-	Params   AgentProfileParams `yaml:"params" json:"params"`
+// SessionTemplate — шаблон сессии: провайдер + модель + параметры.
+type SessionTemplate struct {
+	ID       string                `yaml:"id" json:"id"`
+	Name     string                `yaml:"name" json:"name"`
+	Provider string                `yaml:"provider" json:"provider"`
+	Model    string                `yaml:"model" json:"model"`
+	Enabled  bool                  `yaml:"enabled" json:"enabled"`
+	Params   SessionTemplateParams `yaml:"params" json:"params"`
 }
 
-// AgentProfileParams — параметры профиля, передаваемые LLM.
-type AgentProfileParams struct {
+// SessionTemplateParams — параметры шаблона сессии, передаваемые LLM.
+type SessionTemplateParams struct {
 	SystemPrompt    string              `yaml:"system_prompt,omitempty" json:"system_prompt"`
 	Messages        []providers.Message `yaml:"messages,omitempty" json:"messages"`
 	Temperature     float64             `yaml:"temperature,omitempty" json:"temperature"`
@@ -42,15 +42,15 @@ type APIKey struct {
 
 // Settings — настройки приложения.
 type Settings struct {
-	Workspace      string         `yaml:"workspace,omitempty" json:"workspace"`
-	DisplayFilters DisplayFilters `yaml:"display_filters" json:"display_filters"`
-	MaxAgentSteps  int            `yaml:"max_agent_steps,omitempty" json:"max_agent_steps"`
-	HelperAgents   HelperAgents   `yaml:"helper_agents" json:"helper_agents"`
+	Workspace       string          `yaml:"workspace,omitempty" json:"workspace"`
+	DisplayFilters  DisplayFilters  `yaml:"display_filters" json:"display_filters"`
+	MaxRunSteps     int             `yaml:"max_run_steps,omitempty" json:"max_run_steps"`
+	HelperTemplates HelperTemplates `yaml:"helper_templates" json:"helper_templates"`
 }
 
-// HelperAgents — назначение вспомогательных агентов: ID профилей агентов.
+// HelperTemplates — назначение вспомогательных агентов: ID шаблонов сессий.
 // Пустое значение — вспомогательный агент не назначен.
-type HelperAgents struct {
+type HelperTemplates struct {
 	// PromptAnalyzer — агент, анализирующий prompt-ы пользователя.
 	PromptAnalyzer string `yaml:"prompt_analyzer,omitempty" json:"prompt_analyzer"`
 	// PromptAnalyzerEnabled — включает/выключает анализ prompt-ов.
@@ -61,7 +61,7 @@ type HelperAgents struct {
 }
 
 // PromptAnalyzerOn возвращает, включён ли анализ prompt-ов.
-func (h HelperAgents) PromptAnalyzerOn() bool {
+func (h HelperTemplates) PromptAnalyzerOn() bool {
 	return h.PromptAnalyzerEnabled == nil || *h.PromptAnalyzerEnabled
 }
 
@@ -79,8 +79,51 @@ type DisplayFilters struct {
 func DefaultSettings() Settings {
 	return Settings{
 		DisplayFilters: DisplayFilters{Reasoning: true, ToolCalls: true, ToolResults: true, Confirmations: true, ModelText: true, Errors: true},
-		MaxAgentSteps:  20,
+		MaxRunSteps:    20,
 	}
+}
+
+// UnmarshalJSON читает настройки и поддерживает legacy-ключи
+// helper_agents и max_agent_steps.
+func (s *Settings) UnmarshalJSON(data []byte) error {
+	type plain Settings
+	var aux struct {
+		plain
+		HelperAgents  *HelperTemplates `json:"helper_agents"`
+		MaxAgentSteps *int             `json:"max_agent_steps"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*s = Settings(aux.plain)
+	if s.HelperTemplates == (HelperTemplates{}) && aux.HelperAgents != nil {
+		s.HelperTemplates = *aux.HelperAgents
+	}
+	if s.MaxRunSteps == 0 && aux.MaxAgentSteps != nil {
+		s.MaxRunSteps = *aux.MaxAgentSteps
+	}
+	return nil
+}
+
+// UnmarshalYAML — то же для legacy YAML-файлов настроек.
+func (s *Settings) UnmarshalYAML(node *yaml.Node) error {
+	type plain Settings
+	var aux struct {
+		plain         `yaml:",inline"`
+		HelperAgents  *HelperTemplates `yaml:"helper_agents"`
+		MaxAgentSteps *int             `yaml:"max_agent_steps"`
+	}
+	if err := node.Decode(&aux); err != nil {
+		return err
+	}
+	*s = Settings(aux.plain)
+	if s.HelperTemplates == (HelperTemplates{}) && aux.HelperAgents != nil {
+		s.HelperTemplates = *aux.HelperAgents
+	}
+	if s.MaxRunSteps == 0 && aux.MaxAgentSteps != nil {
+		s.MaxRunSteps = *aux.MaxAgentSteps
+	}
+	return nil
 }
 
 // Message — сообщение диалога (роль + содержимое).
@@ -89,13 +132,47 @@ type Message struct {
 	Content string `yaml:"content" json:"content"`
 }
 
-// Session — сессия диалога.
+// Session — AI-сессия диалога.
 type Session struct {
-	ID             string           `yaml:"id" json:"id"`
-	AgentProfileID string           `yaml:"profile_id" json:"profile_id"`
-	Workspace      string           `yaml:"workspace" json:"workspace"`
-	CreatedAt      string           `yaml:"created_at" json:"created_at"`
-	Messages       []HistoryMessage `yaml:"messages" json:"messages"`
+	ID                string           `yaml:"id" json:"id"`
+	SessionTemplateID string           `yaml:"template_id" json:"template_id"`
+	Workspace         string           `yaml:"workspace" json:"workspace"`
+	CreatedAt         string           `yaml:"created_at" json:"created_at"`
+	Messages          []HistoryMessage `yaml:"messages" json:"messages"`
+}
+
+// UnmarshalJSON читает сессию и поддерживает legacy-ключ profile_id.
+func (s *Session) UnmarshalJSON(data []byte) error {
+	type plain Session
+	var aux struct {
+		plain
+		ProfileID *string `json:"profile_id"`
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	*s = Session(aux.plain)
+	if s.SessionTemplateID == "" && aux.ProfileID != nil {
+		s.SessionTemplateID = *aux.ProfileID
+	}
+	return nil
+}
+
+// UnmarshalYAML — то же для legacy YAML-файлов сессий.
+func (s *Session) UnmarshalYAML(node *yaml.Node) error {
+	type plain Session
+	var aux struct {
+		plain     `yaml:",inline"`
+		ProfileID *string `yaml:"profile_id"`
+	}
+	if err := node.Decode(&aux); err != nil {
+		return err
+	}
+	*s = Session(aux.plain)
+	if s.SessionTemplateID == "" && aux.ProfileID != nil {
+		s.SessionTemplateID = *aux.ProfileID
+	}
+	return nil
 }
 
 // HistoryMessage — сообщение в истории сессии.
@@ -106,12 +183,12 @@ type HistoryMessage struct {
 	ToolCallID string               `yaml:"tool_call_id,omitempty" json:"tool_call_id,omitempty"`
 	Reasoning  string               `yaml:"reasoning,omitempty" json:"reasoning,omitempty"`
 	ToolCalls  []providers.ToolCall `yaml:"tool_calls,omitempty" json:"tool_calls,omitempty"`
-	Events     []AgentEvent         `yaml:"events,omitempty" json:"events,omitempty"`
+	Events     []RunEvent           `yaml:"events,omitempty" json:"events,omitempty"`
 	Status     string               `yaml:"status,omitempty" json:"status,omitempty"`
 }
 
-// AgentEvent — событие ReAct-цикла для отображения в интерфейсе.
-type AgentEvent struct {
+// RunEvent — событие запуска для отображения в интерфейсе.
+type RunEvent struct {
 	Type    string `yaml:"type" json:"type"` // reasoning|tool_call|tool_result|confirmation|final|error|status
 	Content string `yaml:"content" json:"content"`
 	TS      string `yaml:"ts" json:"ts"`
@@ -143,21 +220,29 @@ func (s *Store) path(name string) string { return filepath.Join(s.dir, name) }
 // loadData читает base+".json"; при его отсутствии — legacy base+".yaml".
 // Отсутствие обоих файлов — не ошибка.
 func (s *Store) loadData(base string, v any) error {
-	data, err := os.ReadFile(s.path(base + ".json"))
-	if err == nil {
-		return json.Unmarshal(data, v)
-	}
-	if !os.IsNotExist(err) {
-		return err
-	}
-	data, err = os.ReadFile(s.path(base + ".yaml"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	return s.loadDataAny(v, base)
+}
+
+// loadDataAny читает первый существующий файл среди bases: для каждого
+// base пробует ".json", затем legacy ".yaml". Отсутствие всех — не ошибка.
+func (s *Store) loadDataAny(v any, bases ...string) error {
+	for _, base := range bases {
+		data, err := os.ReadFile(s.path(base + ".json"))
+		if err == nil {
+			return json.Unmarshal(data, v)
 		}
-		return err
+		if !os.IsNotExist(err) {
+			return err
+		}
+		data, err = os.ReadFile(s.path(base + ".yaml"))
+		if err == nil {
+			return yaml.Unmarshal(data, v)
+		}
+		if !os.IsNotExist(err) {
+			return err
+		}
 	}
-	return yaml.Unmarshal(data, v)
+	return nil
 }
 
 // saveData атомарно сохраняет v в base+".json" и удаляет legacy .yaml.
@@ -178,71 +263,90 @@ func (s *Store) saveData(base string, v any) error {
 	return nil
 }
 
-// --- AgentProfiles ---
+// --- SessionTemplates ---
 
-func (s *Store) AgentProfilesPath() string { return s.path("profiles.json") }
+// sessionTemplatesBases — актуальное имя файла и legacy-имена для миграции.
+var sessionTemplatesBases = []string{"session_templates", "profiles"}
 
-// LoadAgentProfiles читает список профилей.
-func (s *Store) LoadAgentProfiles() ([]AgentProfile, error) {
-	profiles := []AgentProfile{}
-	if err := s.loadData("profiles", &profiles); err != nil {
+func (s *Store) SessionTemplatesPath() string { return s.path("session_templates.json") }
+
+// LoadSessionTemplates читает список шаблонов сессий.
+func (s *Store) LoadSessionTemplates() ([]SessionTemplate, error) {
+	templates := []SessionTemplate{}
+	if err := s.loadDataAny(&templates, sessionTemplatesBases...); err != nil {
 		return nil, err
 	}
-	return profiles, nil
+	return templates, nil
 }
 
-// SaveAgentProfiles сохраняет список профилей.
-func (s *Store) SaveAgentProfiles(profiles []AgentProfile) error {
-	return s.saveData("profiles", profiles)
-}
-
-// UpsertAgentProfile добавляет или обновляет профиль по ID и сохраняет.
-func (s *Store) UpsertAgentProfile(p AgentProfile) error {
+// SaveSessionTemplates сохраняет список шаблонов сессий.
+func (s *Store) SaveSessionTemplates(templates []SessionTemplate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	profiles, err := s.LoadAgentProfiles()
+	return s.saveSessionTemplatesLocked(templates)
+}
+
+// UpsertSessionTemplate добавляет или обновляет шаблон по ID и сохраняет.
+func (s *Store) UpsertSessionTemplate(t SessionTemplate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	templates, err := s.LoadSessionTemplates()
 	if err != nil {
 		return err
 	}
-	for i := range profiles {
-		if profiles[i].ID == p.ID {
-			profiles[i] = p
-			return s.SaveAgentProfiles(profiles)
+	for i := range templates {
+		if templates[i].ID == t.ID {
+			templates[i] = t
+			return s.saveSessionTemplatesLocked(templates)
 		}
 	}
-	profiles = append(profiles, p)
-	return s.SaveAgentProfiles(profiles)
+	templates = append(templates, t)
+	return s.saveSessionTemplatesLocked(templates)
 }
 
-// DeleteAgentProfile удаляет профиль по ID.
-func (s *Store) DeleteAgentProfile(id string) error {
+// DeleteSessionTemplate удаляет шаблон по ID.
+func (s *Store) DeleteSessionTemplate(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	profiles, err := s.LoadAgentProfiles()
+	templates, err := s.LoadSessionTemplates()
 	if err != nil {
 		return err
 	}
-	out := profiles[:0]
-	for _, p := range profiles {
-		if p.ID != id {
-			out = append(out, p)
+	out := templates[:0]
+	for _, t := range templates {
+		if t.ID != id {
+			out = append(out, t)
 		}
 	}
-	return s.SaveAgentProfiles(out)
+	return s.saveSessionTemplatesLocked(out)
 }
 
-// GetAgentProfile возвращает профиль по ID.
-func (s *Store) GetAgentProfile(id string) (AgentProfile, error) {
-	profiles, err := s.LoadAgentProfiles()
-	if err != nil {
-		return AgentProfile{}, err
+// saveSessionTemplatesLocked сохраняет шаблоны; вызывающий код должен
+// держать s.mu. Отдельно от SaveSessionTemplates, который берёт блокировку.
+func (s *Store) saveSessionTemplatesLocked(templates []SessionTemplate) error {
+	if err := s.saveData("session_templates", templates); err != nil {
+		return err
 	}
-	for _, p := range profiles {
-		if p.ID == id {
-			return p, nil
+	for _, base := range sessionTemplatesBases[1:] {
+		for _, ext := range []string{".json", ".yaml"} {
+			_ = os.Remove(s.path(base + ext))
 		}
 	}
-	return AgentProfile{}, fmt.Errorf("profile %q not found", id)
+	return nil
+}
+
+// GetSessionTemplate возвращает шаблон по ID.
+func (s *Store) GetSessionTemplate(id string) (SessionTemplate, error) {
+	templates, err := s.LoadSessionTemplates()
+	if err != nil {
+		return SessionTemplate{}, err
+	}
+	for _, t := range templates {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return SessionTemplate{}, fmt.Errorf("шаблон %q не найден", id)
 }
 
 // --- API keys ---
@@ -293,8 +397,8 @@ func (s *Store) LoadSettings() (Settings, error) {
 	if st.DisplayFilters == (DisplayFilters{}) {
 		st.DisplayFilters = DefaultSettings().DisplayFilters
 	}
-	if st.MaxAgentSteps == 0 {
-		st.MaxAgentSteps = DefaultSettings().MaxAgentSteps
+	if st.MaxRunSteps == 0 {
+		st.MaxRunSteps = DefaultSettings().MaxRunSteps
 	}
 	return st, nil
 }

@@ -1,5 +1,5 @@
-// Package agent — ReAct-цикл основного агента.
-package agent
+// Package run — ReAct-цикл AI-сессии.
+package run
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 	"multis-go/internal/workspace"
 )
 
-// Status — состояние сессии агента.
+// Status — состояние AI-сессии.
 type Status string
 
 const (
@@ -28,7 +28,7 @@ const (
 	StatusStopped     Status = "stopped"
 )
 
-// Event — событие агента для SSE и истории.
+// Event — событие запуска для SSE и истории.
 type Event struct {
 	Type    string `json:"type"` // status|text|tool_call|tool_result|confirmation|final|error
 	Content string `json:"content,omitempty"`
@@ -64,7 +64,7 @@ type Manager struct {
 	subscribers     map[string]map[chan Event]struct{}
 }
 
-// NewManager создаёт менеджер агента.
+// NewManager создаёт менеджер запусков.
 func NewManager(st *store.Store, pf ProviderFactory) *Manager {
 	return &Manager{
 		store:           st,
@@ -140,15 +140,15 @@ func (m *Manager) Submit(sessionID, content string) error {
 	if err != nil {
 		return fmt.Errorf("сессия не найдена: %w", err)
 	}
-	profile, err := m.store.GetAgentProfile(sess.AgentProfileID)
+	template, err := m.store.GetSessionTemplate(sess.SessionTemplateID)
 	if err != nil {
-		return fmt.Errorf("профиль не найден: %w", err)
+		return fmt.Errorf("шаблон не найден: %w", err)
 	}
 	r := m.runtime(sessionID)
 	r.mu.Lock()
 	if r.status == StatusRunning || r.status == StatusWaitConfirm {
 		r.mu.Unlock()
-		return fmt.Errorf("агент уже выполняется")
+		return fmt.Errorf("сессия уже выполняется")
 	}
 	r.events = nil
 	r.status = StatusRunning
@@ -161,11 +161,11 @@ func (m *Manager) Submit(sessionID, content string) error {
 	r.cancel = cancel
 	r.mu.Unlock()
 
-	go m.runLoop(runCtx, sessionID, sess, content, profile)
+	go m.runLoop(runCtx, sessionID, sess, content, template)
 	return nil
 }
 
-// Stop прерывает выполнение агента.
+// Stop прерывает выполнение сессии.
 func (m *Manager) Stop(sessionID string) {
 	r := m.runtime(sessionID)
 	r.mu.Lock()
@@ -181,7 +181,7 @@ func (m *Manager) Stop(sessionID string) {
 	}
 }
 
-// Remove останавливает агента и удаляет его состояние (при удалении сессии).
+// Remove останавливает сессию и удаляет её состояние (при удалении сессии).
 func (m *Manager) Remove(sessionID string) {
 	m.Stop(sessionID)
 	m.mu.Lock()
@@ -246,14 +246,14 @@ func (m *Manager) saveSession(sess store.Session) {
 
 // saveAssistant добавляет assistant-сообщение с событиями запуска в историю.
 func (m *Manager) saveAssistant(sess *store.Session, content, status string) {
-	agentEvents := make([]store.AgentEvent, 0)
+	runEvents := make([]store.RunEvent, 0)
 	for _, e := range m.drainEvents(sess.ID) {
-		agentEvents = append(agentEvents, store.AgentEvent{Type: e.Type, Content: e.Content, TS: e.TS})
+		runEvents = append(runEvents, store.RunEvent{Type: e.Type, Content: e.Content, TS: e.TS})
 	}
 	sess.Messages = append(sess.Messages, store.HistoryMessage{
 		Role:    "assistant",
 		Content: content,
-		Events:  agentEvents,
+		Events:  runEvents,
 		Status:  status,
 	})
 	m.saveSession(*sess)
@@ -266,7 +266,7 @@ func (m *Manager) failRun(sessionID string, sess store.Session, err error) {
 }
 
 // runLoop обрабатывает prompt и сохраняет его перед классификацией и выполнением.
-func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, prompt string, profile store.AgentProfile) {
+func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Session, prompt string, template store.SessionTemplate) {
 	sess.Messages = append(sess.Messages, store.HistoryMessage{Role: "user", Content: prompt})
 	m.saveSession(sess)
 
@@ -288,7 +288,7 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 			route = "command"
 		}
 	}
-	log.Printf("[agent] run session=%s route=%s prompt=%q", sessionID, route, truncate(strings.TrimSpace(prompt), 200))
+	log.Printf("[run] run session=%s route=%s prompt=%q", sessionID, route, truncate(strings.TrimSpace(prompt), 200))
 
 	ws, err := workspace.New(sess.Workspace)
 	if err != nil {
@@ -314,24 +314,24 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 		m.runDirectCommand(ctx, sessionID, &sess, ws, command)
 		return
 	}
-	pvdr, err := m.providerFactory(profile.Provider)
+	pvdr, err := m.providerFactory(template.Provider)
 	if err != nil {
-		m.failRun(sessionID, sess, fmt.Errorf("провайдер %s: %w", profile.Provider, err))
+		m.failRun(sessionID, sess, fmt.Errorf("провайдер %s: %w", template.Provider, err))
 		return
 	}
 
-	maxSteps := settings.MaxAgentSteps
+	maxSteps := settings.MaxRunSteps
 	if maxSteps <= 0 {
 		maxSteps = 20
 	}
 
 	var toolSpecs []providers.ToolSpec
-	toolChoice := profile.Params.ToolChoice
+	toolChoice := template.Params.ToolChoice
 	useNativeTools := false
-	if profile.Params.Tools {
+	if template.Params.Tools {
 		// Проверяем, поддерживает ли модель нативный tool calling.
 		// Если нет — работаем через JSON-протокол (fallback).
-		useNativeTools = m.supportsNativeTools(ctx, pvdr, profile.Model)
+		useNativeTools = m.supportsNativeTools(ctx, pvdr, template.Model)
 		if useNativeTools {
 			toolSpecs = m.registry.Specs()
 			if toolChoice == "" {
@@ -342,10 +342,10 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 		toolChoice = "none"
 	}
 
-	baseMessages := m.toProviderMessages(&sess, profile, useNativeTools)
+	baseMessages := m.toProviderMessages(&sess, template, useNativeTools)
 	// JSON-fallback: модель без нативного tool calling получает
 	// инструменты через системную инструкцию с JSON-протоколом.
-	if profile.Params.Tools && !useNativeTools {
+	if template.Params.Tools && !useNativeTools {
 		baseMessages = append([]providers.Message{{
 			Role:    "system",
 			Content: jsonProtocolInstruction(m.registry.Specs()),
@@ -358,14 +358,14 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 		}
 
 		req := providers.ChatRequest{
-			Model:           profile.Model,
+			Model:           template.Model,
 			Messages:        baseMessages,
-			SystemPrompt:    profile.Params.SystemPrompt,
-			Temperature:     profile.Params.Temperature,
-			MaxTokens:       profile.Params.MaxTokens,
+			SystemPrompt:    template.Params.SystemPrompt,
+			Temperature:     template.Params.Temperature,
+			MaxTokens:       template.Params.MaxTokens,
 			Tools:           toolSpecs,
 			ToolChoice:      toolChoice,
-			ProviderOptions: profile.Params.ProviderOptions,
+			ProviderOptions: template.Params.ProviderOptions,
 		}
 
 		stream, err := pvdr.Chat(ctx, req)
@@ -603,9 +603,9 @@ func parseJSONToolCalls(text string) ([]providers.ToolCall, string) {
 
 // toProviderMessages конвертирует историю сессии в сообщения для провайдера.
 // В JSON-fallback режиме (nativeTools=false) tool-сообщения передаются как user.
-func (m *Manager) toProviderMessages(sess *store.Session, profile store.AgentProfile, nativeTools bool) []providers.Message {
-	out := make([]providers.Message, 0, len(sess.Messages)+len(profile.Params.Messages))
-	for _, pm := range profile.Params.Messages {
+func (m *Manager) toProviderMessages(sess *store.Session, template store.SessionTemplate, nativeTools bool) []providers.Message {
+	out := make([]providers.Message, 0, len(sess.Messages)+len(template.Params.Messages))
+	for _, pm := range template.Params.Messages {
 		out = append(out, providers.Message{Role: pm.Role, Content: pm.Content})
 	}
 	for _, hm := range sess.Messages {

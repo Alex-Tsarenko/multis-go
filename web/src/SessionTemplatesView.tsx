@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { log } from './log'
-import type { ModelInfo, ParamInfo, AgentProfile, ProviderInfo } from './types'
+import type { ModelInfo, ParamInfo, SessionTemplate, ProviderInfo } from './types'
 
 interface Props {
-  agentProfiles: AgentProfile[]
+  sessionTemplates: SessionTemplate[]
   onChanged: () => void
 }
 
@@ -18,11 +18,11 @@ const emptyParams = {
   provider_options: null as Record<string, unknown> | null,
 }
 
-export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
-  const [editing, setEditing] = useState<AgentProfile | null>(null)
+export function SessionTemplatesView({ sessionTemplates, onChanged }: Props) {
+  const [editing, setEditing] = useState<SessionTemplate | null>(null)
   const [isNew, setIsNew] = useState(false)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
-  const [confirmDelete, setConfirmDelete] = useState<AgentProfile | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<SessionTemplate | null>(null)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
@@ -44,44 +44,44 @@ export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
     setIsNew(true)
   }
 
-  const startEdit = (p: AgentProfile) => {
+  const startEdit = (p: SessionTemplate) => {
     setEditing(JSON.parse(JSON.stringify(p)))
     setIsNew(false)
   }
 
   const save = async () => {
     if (!editing) return
-    log('ui', isNew ? 'createAgentProfile' : 'updateAgentProfile', { id: editing.id, name: editing.name, provider: editing.provider, model: editing.model })
+    log('ui', isNew ? 'createSessionTemplate' : 'updateSessionTemplate', { id: editing.id, name: editing.name, provider: editing.provider, model: editing.model })
     try {
       if (isNew) {
-        await api.createAgentProfile(editing)
+        await api.createSessionTemplate(editing)
       } else {
-        await api.updateAgentProfile(editing.id, editing)
+        await api.updateSessionTemplate(editing.id, editing)
       }
       setEditing(null)
       onChanged()
-      flash('Профиль агента сохранён')
+      flash('Шаблон сессии сохранён')
     } catch (e) {
       showError(e)
     }
   }
 
-  const remove = async (p: AgentProfile) => {
-    log('ui', 'deleteAgentProfile', { id: p.id, name: p.name })
+  const remove = async (p: SessionTemplate) => {
+    log('ui', 'deleteSessionTemplate', { id: p.id, name: p.name })
     try {
-      await api.deleteAgentProfile(p.id)
+      await api.deleteSessionTemplate(p.id)
       setConfirmDelete(null)
       onChanged()
-      flash(`Профиль агента «${p.name}» удалён`)
+      flash(`Шаблон сессии «${p.name}» удалён`)
     } catch (e) {
       showError(e)
     }
   }
 
-  const toggle = async (p: AgentProfile) => {
-    log('ui', 'toggleAgentProfile', { id: p.id, enabled: !p.enabled })
+  const toggle = async (p: SessionTemplate) => {
+    log('ui', 'toggleSessionTemplate', { id: p.id, enabled: !p.enabled })
     try {
-      await api.updateAgentProfile(p.id, { ...p, enabled: !p.enabled })
+      await api.updateSessionTemplate(p.id, { ...p, enabled: !p.enabled })
       onChanged()
     } catch (e) {
       showError(e)
@@ -89,10 +89,10 @@ export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
   }
 
   return (
-    <div className="profiles">
+    <div className="templates">
       <div className="section-head">
-        <h2>Профили агентов</h2>
-        <button className="primary" onClick={startNew} aria-label="Создать новый профиль агента">+ Новый профиль агента</button>
+        <h2>Шаблоны сессий</h2>
+        <button className="primary" onClick={startNew} aria-label="Создать новый шаблон сессии">+ Новый шаблон сессии</button>
       </div>
       {error && (
         <div className="inline-error" role="alert">
@@ -102,39 +102,39 @@ export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
       )}
       {notice && <div className="inline-ok" role="status">{notice}</div>}
 
-      {agentProfiles.length === 0 && !editing && (
-        <div className="empty-state">Нет профилей агентов — создайте первый.</div>
+      {sessionTemplates.length === 0 && !editing && (
+        <div className="empty-state">Нет шаблонов сессий — создайте первый.</div>
       )}
 
-      <div className="profile-list">
-        {agentProfiles.map((p) => (
-          <div key={p.id} className={`profile-card${p.enabled ? '' : ' disabled'}`}>
-            <div className="profile-main">
-              <div className="profile-name">{p.name}</div>
-              <div className="profile-meta muted mono">
+      <div className="template-list">
+        {sessionTemplates.map((p) => (
+          <div key={p.id} className={`template-card${p.enabled ? '' : ' disabled'}`}>
+            <div className="template-main">
+              <div className="template-name">{p.name}</div>
+              <div className="template-meta muted mono">
                 {p.provider} / {p.model}
               </div>
             </div>
-            <label className="switch" title={p.enabled ? 'Отключить профиль агента' : 'Включить профиль агента'}>
+            <label className="switch" title={p.enabled ? 'Отключить шаблон сессии' : 'Включить шаблон сессии'}>
               <input
                 type="checkbox"
                 checked={p.enabled}
                 onChange={() => toggle(p)}
-                aria-label={`Профиль агента ${p.name}: ${p.enabled ? 'включён' : 'отключён'}`}
+                aria-label={`Шаблон сессии ${p.name}: ${p.enabled ? 'включён' : 'отключён'}`}
               />
               <span className={`switch-state ${p.enabled ? 'on' : ''}`}>{p.enabled ? 'вкл' : 'выкл'}</span>
             </label>
-            <div className="profile-actions">
+            <div className="template-actions">
               {confirmDelete?.id === p.id ? (
                 <span className="inline-confirm">
                   Удалить?
-                  <button className="danger" onClick={() => remove(p)} aria-label={`Подтвердить удаление профиля агента ${p.name}`}>Да</button>
+                  <button className="danger" onClick={() => remove(p)} aria-label={`Подтвердить удаление шаблона сессии ${p.name}`}>Да</button>
                   <button onClick={() => setConfirmDelete(null)} aria-label="Отменить удаление">Нет</button>
                 </span>
               ) : (
                 <>
-                  <button onClick={() => startEdit(p)} aria-label={`Изменить профиль агента ${p.name}`}>Изменить</button>
-                  <button className="danger" onClick={() => setConfirmDelete(p)} aria-label={`Удалить профиль агента ${p.name}`}>Удалить</button>
+                  <button onClick={() => startEdit(p)} aria-label={`Изменить шаблон сессии ${p.name}`}>Изменить</button>
+                  <button className="danger" onClick={() => setConfirmDelete(p)} aria-label={`Удалить шаблон сессии ${p.name}`}>Удалить</button>
                 </>
               )}
             </div>
@@ -148,11 +148,11 @@ export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
             className="modal modal-wide"
             role="dialog"
             aria-modal="true"
-            aria-label={isNew ? 'Новый профиль агента' : `Изменить профиль агента ${editing.name}`}
+            aria-label={isNew ? 'Новый шаблон сессии' : `Изменить шаблон сессии ${editing.name}`}
             onClick={(e) => e.stopPropagation()}
           >
-            <AgentProfileForm
-              profile={editing}
+            <SessionTemplateForm
+              template={editing}
               providers={providers}
               isNew={isNew}
               onChange={setEditing}
@@ -166,11 +166,11 @@ export function AgentProfilesView({ agentProfiles, onChanged }: Props) {
   )
 }
 
-function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCancel }: {
-  profile: AgentProfile
+function SessionTemplateForm({ template, providers, isNew, onChange, onSave, onCancel }: {
+  template: SessionTemplate
   providers: ProviderInfo[]
   isNew: boolean
-  onChange: (p: AgentProfile) => void
+  onChange: (p: SessionTemplate) => void
   onSave: () => void
   onCancel: () => void
 }) {
@@ -182,15 +182,15 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
   const [modelsError, setModelsError] = useState('')
   const paramsSeq = useRef(0)
 
-  const set = (patch: Partial<AgentProfile>) => onChange({ ...profile, ...patch })
-  const setParam = (patch: Partial<AgentProfile['params']>) =>
-    onChange({ ...profile, params: { ...profile.params, ...patch } })
+  const set = (patch: Partial<SessionTemplate>) => onChange({ ...template, ...patch })
+  const setParam = (patch: Partial<SessionTemplate['params']>) =>
+    onChange({ ...template, params: { ...template.params, ...patch } })
 
   const loadModels = async () => {
     setLoadingModels(true)
     setModelsError('')
     try {
-      const list = (await api.models(profile.provider)) ?? []
+      const list = (await api.models(template.provider)) ?? []
       list.sort((a, b) => (a.name ?? a.id).localeCompare(b.name ?? b.id))
       setModels(list)
     } catch (e) {
@@ -210,7 +210,7 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
     }
     setLoadingParams(true)
     try {
-      const ps = await api.modelParams(profile.provider, model)
+      const ps = await api.modelParams(template.provider, model)
       if (seq !== paramsSeq.current) return // ответ устарел
       setParams(ps.params ?? [])
       setParamsFor(model)
@@ -226,7 +226,7 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
   // Пока параметры для текущей модели не загружены — не помечаем
   // параметры как неподдерживаемые.
   const paramSupported = (name: string) =>
-    paramsFor !== profile.model ? true : (params.find((p) => p.name === name)?.supported ?? false)
+    paramsFor !== template.model ? true : (params.find((p) => p.name === name)?.supported ?? false)
 
   const setProviderOptions = (text: string) => {
     try {
@@ -237,19 +237,19 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
   }
 
   return (
-    <div className="profile-form">
+    <div className="template-form">
       <div className="modal-head">
-        <h3>{isNew ? 'Новый профиль агента' : `Изменить: ${profile.name}`}</h3>
+        <h3>{isNew ? 'Новый шаблон сессии' : `Изменить: ${template.name}`}</h3>
       </div>
 
       <fieldset className="form-group">
-        <legend>Профиль агента</legend>
+        <legend>Шаблон сессии</legend>
         <div className="form-grid">
           <label>Имя
-            <input value={profile.name} onChange={(e) => set({ name: e.target.value })} />
+            <input value={template.name} onChange={(e) => set({ name: e.target.value })} />
           </label>
           <label>Провайдер
-            <select value={profile.provider} onChange={(e) => set({ provider: e.target.value, model: '' })}>
+            <select value={template.provider} onChange={(e) => set({ provider: e.target.value, model: '' })}>
               {providers.map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}
             </select>
           </label>
@@ -257,7 +257,7 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
             <div className="inline">
               <input
                 className="mono"
-                value={profile.model}
+                value={template.model}
                 onChange={(e) => { set({ model: e.target.value }); loadParams(e.target.value) }}
                 placeholder="model-id"
               />
@@ -287,15 +287,15 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
         <legend>Общие параметры</legend>
         <div className="form-grid">
           <label className="wide">System prompt
-            <textarea rows={3} value={profile.params.system_prompt}
+            <textarea rows={3} value={template.params.system_prompt}
               onChange={(e) => setParam({ system_prompt: e.target.value })} />
           </label>
           <label>Temperature {!paramSupported('temperature') && <Tag>не поддерживается</Tag>}
-            <input type="number" step="0.1" min="0" max="2" value={profile.params.temperature || ''}
+            <input type="number" step="0.1" min="0" max="2" value={template.params.temperature || ''}
               onChange={(e) => setParam({ temperature: parseFloat(e.target.value) || 0 })} />
           </label>
           <label>Max tokens {!paramSupported('max_tokens') && <Tag>не поддерживается</Tag>}
-            <input type="number" min="0" value={profile.params.max_tokens || ''}
+            <input type="number" min="0" value={template.params.max_tokens || ''}
               onChange={(e) => setParam({ max_tokens: parseInt(e.target.value) || 0 })} />
           </label>
         </div>
@@ -305,12 +305,12 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
         <legend>Инструменты</legend>
         <div className="form-grid">
           <label className="checkbox">
-            <input type="checkbox" checked={profile.params.tools}
+            <input type="checkbox" checked={template.params.tools}
               onChange={(e) => setParam({ tools: e.target.checked })} />
-            Инструменты агента {!paramSupported('tools') && <Tag>не поддерживается</Tag>}
+            Инструменты {!paramSupported('tools') && <Tag>не поддерживается</Tag>}
           </label>
           <label>Tool choice {!paramSupported('tool_choice') && <Tag>не поддерживается</Tag>}
-            <select value={profile.params.tool_choice || 'auto'} onChange={(e) => setParam({ tool_choice: e.target.value })}>
+            <select value={template.params.tool_choice || 'auto'} onChange={(e) => setParam({ tool_choice: e.target.value })}>
               <option value="auto">auto</option>
               <option value="none">none</option>
               <option value="required">required</option>
@@ -325,7 +325,7 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
           <textarea
             rows={3}
             className="mono"
-            defaultValue={profile.params.provider_options ? JSON.stringify(profile.params.provider_options, null, 2) : ''}
+            defaultValue={template.params.provider_options ? JSON.stringify(template.params.provider_options, null, 2) : ''}
             onBlur={(e) => setProviderOptions(e.target.value)}
             placeholder='{"параметр": "значение"}'
           />
@@ -334,10 +334,10 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
 
       <fieldset className="form-group">
         <legend>Контекстные сообщения</legend>
-        {(profile.params.messages ?? []).map((m, i) => (
+        {(template.params.messages ?? []).map((m, i) => (
           <div key={i} className="inline wide">
             <select value={m.role} onChange={(e) => {
-              const msgs = [...(profile.params.messages ?? [])]
+              const msgs = [...(template.params.messages ?? [])]
               msgs[i] = { ...msgs[i], role: e.target.value }
               setParam({ messages: msgs })
             }} aria-label="Роль сообщения">
@@ -347,23 +347,23 @@ function AgentProfileForm({ profile, providers, isNew, onChange, onSave, onCance
             </select>
             <input className="grow" value={m.content} aria-label="Текст сообщения"
               onChange={(e) => {
-                const msgs = [...(profile.params.messages ?? [])]
+                const msgs = [...(template.params.messages ?? [])]
                 msgs[i] = { ...msgs[i], content: e.target.value }
                 setParam({ messages: msgs })
               }} />
             <button className="danger" onClick={() => {
-              const msgs = (profile.params.messages ?? []).filter((_, j) => j !== i)
+              const msgs = (template.params.messages ?? []).filter((_, j) => j !== i)
               setParam({ messages: msgs })
             }} aria-label="Удалить сообщение">×</button>
           </div>
         ))}
-        <button onClick={() => setParam({ messages: [...(profile.params.messages ?? []), { role: 'system', content: '' }] })}>
+        <button onClick={() => setParam({ messages: [...(template.params.messages ?? []), { role: 'system', content: '' }] })}>
           + сообщение
         </button>
       </fieldset>
 
       <div className="form-actions">
-        <button className="primary" onClick={onSave} aria-label="Сохранить профиль агента">Сохранить</button>
+        <button className="primary" onClick={onSave} aria-label="Сохранить шаблон сессии">Сохранить</button>
         <button onClick={onCancel} aria-label="Отменить редактирование">Отмена</button>
       </div>
     </div>

@@ -1,4 +1,4 @@
-export interface AgentProfileParams {
+export interface SessionTemplateParams {
   system_prompt: string
   messages: { role: string; content: string }[] | null
   temperature: number
@@ -8,13 +8,13 @@ export interface AgentProfileParams {
   provider_options: Record<string, unknown> | null
 }
 
-export interface AgentProfile {
+export interface SessionTemplate {
   id: string
   name: string
   provider: string
   model: string
   enabled: boolean
-  params: AgentProfileParams
+  params: SessionTemplateParams
 }
 
 export interface ProviderInfo {
@@ -44,7 +44,7 @@ export interface ToolCall {
   arguments: string
 }
 
-export interface AgentEvent {
+export interface RunEvent {
   type: string
   content: string
   ts: string
@@ -57,13 +57,13 @@ export interface HistoryMessage {
   tool_call_id?: string
   reasoning?: string
   tool_calls?: ToolCall[]
-  events?: AgentEvent[]
+  events?: RunEvent[]
   status?: string
 }
 
 export interface Session {
   id: string
-  profile_id: string
+  template_id: string
   workspace: string
   created_at: string
   messages?: HistoryMessage[]
@@ -79,15 +79,15 @@ export interface Settings {
     model_text: boolean
     errors: boolean
   }
-  max_agent_steps: number
-  helper_agents: {
+  max_run_steps: number
+  helper_templates: {
     prompt_analyzer: string
     prompt_analyzer_enabled?: boolean | null
     command_checker: string
   }
 }
 
-export interface AgentStreamEvent {
+export interface StreamEvent {
   type: string
   content?: string
   data?: unknown

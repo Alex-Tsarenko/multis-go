@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, subscribeSession } from './api'
 import { log } from './log'
-import type { AgentEvent, AgentProfile, AgentStreamEvent, HistoryMessage, Session, Settings } from './types'
+import type { RunEvent, SessionTemplate, StreamEvent, HistoryMessage, Session, Settings } from './types'
 
 interface Props {
   session: Session | null
-  agentProfile: AgentProfile | undefined
-  hasAgentProfiles: boolean
+  template: SessionTemplate | undefined
+  hasSessionTemplates: boolean
   settings: Settings | null
   onSessionUpdate: (s: Session) => void
   onError: (msg: string) => void
@@ -60,11 +60,11 @@ function statusLabel(s: string): string {
   return STATUS_LABELS[s] ?? s
 }
 
-export function ChatView({ session, agentProfile, hasAgentProfiles, settings, onSessionUpdate, onError }: Props) {
+export function ChatView({ session, template, hasSessionTemplates, settings, onSessionUpdate, onError }: Props) {
   const [messages, setMessages] = useState<HistoryMessage[]>([])
   const [live, setLive] = useState<LiveEvent[]>([])
   const [input, setInput] = useState('')
-  const [agentStatus, setAgentStatus] = useState('idle')
+  const [runStatus, setRunStatus] = useState('idle')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [showScrollBtn, setShowScrollBtn] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -92,13 +92,13 @@ export function ChatView({ session, agentProfile, hasAgentProfiles, settings, on
     setMessages(session.messages ?? [])
     setLive([])
     setPendingConfirm(null)
-    setAgentStatus('idle')
+    setRunStatus('idle')
     stickBottom.current = true
     setShowScrollBtn(false)
-    // Восстановить состояние агента (например, после перезагрузки страницы).
+    // Восстановить состояние запуска (например, после перезагрузки страницы).
     api.sessionState(session.id).then((st) => {
       if (sessionIdRef.current !== session.id) return
-      setAgentStatus(st.agent_status)
+      setRunStatus(st.status)
       if (st.pending) {
         setPendingConfirm({
           name: st.pending.tool_call.name,
@@ -118,7 +118,7 @@ export function ChatView({ session, agentProfile, hasAgentProfiles, settings, on
       } catch { /* ignore */ }
     }
 
-    const unsub = subscribeSession(session.id, (ev: AgentStreamEvent) => {
+    const unsub = subscribeSession(session.id, (ev: StreamEvent) => {
       if (sessionIdRef.current !== session.id) return
       handleEvent(ev, reload)
     })
@@ -147,11 +147,11 @@ export function ChatView({ session, agentProfile, hasAgentProfiles, settings, on
     setShowScrollBtn(false)
   }
 
-  function handleEvent(ev: AgentStreamEvent, reload: () => Promise<void>) {
+  function handleEvent(ev: StreamEvent, reload: () => Promise<void>) {
     switch (ev.type) {
       case 'status': {
         const st = ev.content ?? ''
-        setAgentStatus(st)
+        setRunStatus(st)
         if (st === 'done' || st === 'error' || st === 'stopped' || st === 'idle') {
           setLive([]) // история сессии уже содержит prompt и результаты запуска
           setTimeout(reload, 300)
@@ -241,14 +241,14 @@ export function ChatView({ session, agentProfile, hasAgentProfiles, settings, on
   if (!session) {
     return (
       <div className="empty">
-        <p>Выберите агента или создайте нового.</p>
-        {!hasAgentProfiles && <p>Сначала создайте профиль агента во вкладке «Профили агентов».</p>}
+        <p>Выберите сессию или создайте новую.</p>
+        {!hasSessionTemplates && <p>Сначала создайте шаблон сессии во вкладке «Шаблоны сессий».</p>}
       </div>
     )
   }
 
-  const running = agentStatus === 'running' || agentStatus.startsWith('step')
-  const waiting = agentStatus === 'waiting_confirm' || pendingConfirm !== null
+  const running = runStatus === 'running' || runStatus.startsWith('step')
+  const waiting = runStatus === 'waiting_confirm' || pendingConfirm !== null
   const busy = running || waiting
 
   // Группируем tool-сообщения с предшествующим assistant-шагом:
@@ -272,17 +272,17 @@ export function ChatView({ session, agentProfile, hasAgentProfiles, settings, on
     <div className="chat">
       <div className="chat-header">
         <div className="chat-title">
-          <span className="chat-name">Агент …{session.id.slice(-8)}</span>
-          <span className={`status-badge st-${agentStatus === 'waiting_confirm' ? 'waiting' : agentStatus}`}>
-            {statusLabel(agentStatus)}
+          <span className="chat-name">Сессия …{session.id.slice(-8)}</span>
+          <span className={`status-badge st-${runStatus === 'waiting_confirm' ? 'waiting' : runStatus}`}>
+            {statusLabel(runStatus)}
           </span>
         </div>
         <div className="chat-meta muted">
-          {agentProfile ? `${agentProfile.name} · ${agentProfile.provider}/${agentProfile.model}` : ''}
+          {template ? `${template.name} · ${template.provider}/${template.model}` : ''}
           {session.workspace && <span className="chat-ws" title={session.workspace}> · {session.workspace}</span>}
         </div>
         {running && (
-          <button className="danger chat-stop" onClick={stop} aria-label="Остановить агента">■ Стоп</button>
+          <button className="danger chat-stop" onClick={stop} aria-label="Остановить запуск">■ Стоп</button>
         )}
       </div>
 
@@ -329,8 +329,8 @@ function formatArgs(args: string): string {
   }
 }
 
-// EventRow — единый ряд события агента (и live, и из истории).
-function EventRow({ ev, live = false }: { ev: LiveEvent | AgentEvent | { type: string; content: string; data?: unknown }; live?: boolean }) {
+// EventRow — единый ряд события запуска (и live, и из истории).
+function EventRow({ ev, live = false }: { ev: LiveEvent | RunEvent | { type: string; content: string; data?: unknown }; live?: boolean }) {
   const label = EV_LABELS[ev.type] ?? ev.type
   return (
     <div className={`ev-row ev-${ev.type}${live ? ' live' : ''}`}>

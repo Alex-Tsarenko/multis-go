@@ -243,7 +243,7 @@ input.grow { flex: 1; }
   flex-direction: column;
   gap: 14px;
 }
-.messages::-webkit-scrollbar, .sidebar::-webkit-scrollbar, .profiles::-webkit-scrollbar, .settings::-webkit-scrollbar { width: 10px; }
+.messages::-webkit-scrollbar, .sidebar::-webkit-scrollbar, .templates::-webkit-scrollbar, .settings::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
@@ -291,7 +291,7 @@ input.grow { flex: 1; }
   font-size: 11px;
 }
 
-/* ---------- события агента (единый ряд) ---------- */
+/* ---------- события запуска (единый ряд) ---------- */
 
 .ev-row {
   display: flex;
@@ -463,9 +463,9 @@ input.grow { flex: 1; }
 .ok { color: var(--ok); }
 .error-inline { color: var(--danger); }
 
-/* ---------- profiles / settings ---------- */
+/* ---------- templates / settings ---------- */
 
-.profiles, .settings {
+.templates, .settings {
   padding: 28px 32px;
   overflow-y: auto;
   flex: 1;
@@ -475,8 +475,8 @@ input.grow { flex: 1; }
 h2 { font-size: 20px; font-weight: 700; margin: 0; }
 h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
 
-.profile-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.profile-card {
+.template-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.template-card {
   display: flex;
   align-items: center;
   gap: 16px;
@@ -486,12 +486,12 @@ h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
   border-radius: var(--radius);
   transition: border-color 0.12s, background 0.12s;
 }
-.profile-card:hover { border-color: var(--border-strong); }
-.profile-card.disabled { opacity: 0.55; }
-.profile-main { flex: 1; min-width: 0; }
-.profile-name { font-weight: 600; }
-.profile-meta { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-actions { display: flex; align-items: center; gap: 8px; }
+.template-card:hover { border-color: var(--border-strong); }
+.template-card.disabled { opacity: 0.55; }
+.template-main { flex: 1; min-width: 0; }
+.template-name { font-weight: 600; }
+.template-meta { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.template-actions { display: flex; align-items: center; gap: 8px; }
 .inline-confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-dim); }
 .switch-state { font-size: 12px; color: var(--text-faint); min-width: 24px; }
 .switch-state.on { color: var(--ok); }
@@ -562,13 +562,13 @@ h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
   animation: rise 0.15s ease-out;
 }
 .modal-wide { width: min(760px, calc(100vw - 32px)); }
-.profile-form .modal-head { margin-bottom: 8px; }
-.profile-form .modal-head h3 { margin: 0; font-size: 16px; }
+.template-form .modal-head { margin-bottom: 8px; }
+.template-form .modal-head h3 { margin: 0; font-size: 16px; }
 
 .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .modal-head h3 { margin: 0; font-size: 16px; }
 .modal-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
-.modal-profile {
+.modal-template {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -578,9 +578,9 @@ h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
   cursor: pointer;
   transition: border-color 0.12s, background 0.12s;
 }
-.modal-profile:hover { background: var(--bg-hover); }
-.modal-profile.selected { border-color: var(--accent); background: var(--accent-soft); }
-.modal-profile input { accent-color: var(--accent); }
+.modal-template:hover { background: var(--bg-hover); }
+.modal-template.selected { border-color: var(--accent); background: var(--accent-soft); }
+.modal-template input { accent-color: var(--accent); }
 .mp-name { font-weight: 600; }
 .mp-meta { font-size: 12px; margin-left: auto; }
 .modal-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
@@ -634,8 +634,8 @@ h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
   .messages { padding: 16px 12px; overflow-y: visible; }
   .composer { padding: 10px 12px; position: sticky; bottom: 0; z-index: 4; }
   .bubble { max-width: 92%; }
-  .profiles, .settings { padding: 18px 14px; }
+  .templates, .settings { padding: 18px 14px; }
   .form-grid { grid-template-columns: 1fr; }
-  .profile-card { flex-wrap: wrap; gap: 10px; }
+  .template-card { flex-wrap: wrap; gap: 10px; }
   .project-bar .pf-path { display: inline; }
 }

@@ -1,4 +1,4 @@
-package agent
+package run
 
 import (
 	"context"
@@ -24,7 +24,7 @@ const promptAnalyzerMinCommandProbability = 0.8
 const slashHelp = `Доступные команды:
 /help — показать этот список
 /clear — очистить историю сообщений сессии
-/stop — остановить текущий запуск агента
+/stop — остановить текущий запуск сессии
 /clearlog — очистить лог-файл сервера
 /<команда> — выполнить shell-команду напрямую, например /ls -la`
 
@@ -110,39 +110,39 @@ func (m *Manager) finishCommand(sessionID string, sess *store.Session, reply str
 }
 
 // detectShellCommand проверяет prompt через Decision-модель из
-// settings.helper_agents.prompt_analyzer. Возвращает исходный prompt,
+// settings.helper_templates.prompt_analyzer. Возвращает исходный prompt,
 // если он является командой для прямого запуска.
 func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, settings store.Settings, prompt string) string {
-	log.Printf("[agent] prompt analyzer session=%s prompt=%q", sessionID, truncate(strings.TrimSpace(prompt), 200))
-	profileID := settings.HelperAgents.PromptAnalyzer
-	if profileID == "" {
-		log.Printf("[agent] prompt analyzer session=%s skipped reason=not_configured", sessionID)
+	log.Printf("[run] prompt analyzer session=%s prompt=%q", sessionID, truncate(strings.TrimSpace(prompt), 200))
+	templateID := settings.HelperTemplates.PromptAnalyzer
+	if templateID == "" {
+		log.Printf("[run] prompt analyzer session=%s skipped reason=not_configured", sessionID)
 		return ""
 	}
-	if !settings.HelperAgents.PromptAnalyzerOn() {
-		log.Printf("[agent] prompt analyzer session=%s skipped reason=disabled", sessionID)
+	if !settings.HelperTemplates.PromptAnalyzerOn() {
+		log.Printf("[run] prompt analyzer session=%s skipped reason=disabled", sessionID)
 		return ""
 	}
-	profile, err := m.store.GetAgentProfile(profileID)
+	template, err := m.store.GetSessionTemplate(templateID)
 	if err != nil {
-		log.Printf("[agent] prompt analyzer session=%s profile=%s error=%q", sessionID, profileID, err)
+		log.Printf("[run] prompt analyzer session=%s template=%s error=%q", sessionID, templateID, err)
 		return ""
 	}
-	pvdr, err := m.providerFactory(profile.Provider)
+	pvdr, err := m.providerFactory(template.Provider)
 	if err != nil {
-		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s error=%q", sessionID, profile.Provider, profile.Model, err)
+		log.Printf("[run] prompt analyzer session=%s provider=%s model=%s error=%q", sessionID, template.Provider, template.Model, err)
 		return ""
 	}
 	decisionProvider, ok := pvdr.(providers.DecisionProvider)
 	if !ok {
-		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s error=decision_api_unsupported", sessionID, profile.Provider, profile.Model)
+		log.Printf("[run] prompt analyzer session=%s provider=%s model=%s error=decision_api_unsupported", sessionID, template.Provider, template.Model)
 		return ""
 	}
 	actx, cancel := context.WithTimeout(ctx, promptAnalyzerTimeout)
 	defer cancel()
 	started := time.Now()
 	result, err := decisionProvider.Decide(actx, providers.DecisionRequest{
-		Model:    profile.Model,
+		Model:    template.Model,
 		State:    strings.TrimSpace(prompt),
 		Question: "Is the entire message itself a shell command that the user wants to run exactly as written? Choose command only when the message is directly executable shell text. Choose chat for questions, explanations, or natural-language requests that would need to be translated into a command.",
 		Choices: map[string]string{
@@ -151,12 +151,12 @@ func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, sett
 		},
 	})
 	if err != nil {
-		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s error=%q elapsed=%s", sessionID, profile.Provider, profile.Model, err, time.Since(started).Round(time.Millisecond))
+		log.Printf("[run] prompt analyzer session=%s provider=%s model=%s error=%q elapsed=%s", sessionID, template.Provider, template.Model, err, time.Since(started).Round(time.Millisecond))
 		return ""
 	}
 	decision := result.Choice
 	if isConfidentCommandChoice(result) {
-		log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=command confidence=%.3f probabilities=%s elapsed=%s", sessionID, profile.Provider, profile.Model, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
+		log.Printf("[run] prompt analyzer session=%s provider=%s model=%s decision=command confidence=%.3f probabilities=%s elapsed=%s", sessionID, template.Provider, template.Model, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
 		return strings.TrimSpace(prompt)
 	}
 	if decision == "command" {
@@ -164,7 +164,7 @@ func (m *Manager) detectShellCommand(ctx context.Context, sessionID string, sett
 	} else if decision != "chat" {
 		decision = fmt.Sprintf("invalid:%s", result.Choice)
 	}
-	log.Printf("[agent] prompt analyzer session=%s provider=%s model=%s decision=%s confidence=%.3f probabilities=%s elapsed=%s", sessionID, profile.Provider, profile.Model, decision, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
+	log.Printf("[run] prompt analyzer session=%s provider=%s model=%s decision=%s confidence=%.3f probabilities=%s elapsed=%s", sessionID, template.Provider, template.Model, decision, result.Confidence, formatProbabilities(result.Probabilities), time.Since(started).Round(time.Millisecond))
 	return ""
 }
 

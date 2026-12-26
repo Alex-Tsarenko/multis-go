@@ -1,6 +1,6 @@
 import { log } from './log'
 import type {
-  AgentStreamEvent, ModelInfo, ParamSet, AgentProfile, ProviderInfo, Session, Settings,
+  StreamEvent, ModelInfo, ParamSet, SessionTemplate, ProviderInfo, Session, Settings,
 } from './types'
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -33,10 +33,10 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   health: () => req<{ status: string }>('GET', '/api/health'),
   providers: () => req<ProviderInfo[]>('GET', '/api/providers'),
-  agentProfiles: () => req<AgentProfile[]>('GET', '/api/agent_profiles'),
-  createAgentProfile: (p: Partial<AgentProfile>) => req<AgentProfile>('POST', '/api/agent_profiles', p),
-  updateAgentProfile: (id: string, p: Partial<AgentProfile>) => req<AgentProfile>('PUT', `/api/agent_profiles/${id}`, p),
-  deleteAgentProfile: (id: string) => req<{ status: string }>('DELETE', `/api/agent_profiles/${id}`),
+  sessionTemplates: () => req<SessionTemplate[]>('GET', '/api/session_templates'),
+  createSessionTemplate: (t: Partial<SessionTemplate>) => req<SessionTemplate>('POST', '/api/session_templates', t),
+  updateSessionTemplate: (id: string, t: Partial<SessionTemplate>) => req<SessionTemplate>('PUT', `/api/session_templates/${id}`, t),
+  deleteSessionTemplate: (id: string) => req<{ status: string }>('DELETE', `/api/session_templates/${id}`),
   models: (provider: string) => req<ModelInfo[]>('GET', `/api/providers/${provider}/models`),
   modelParams: (provider: string, model: string) =>
     req<ParamSet>('GET', `/api/providers/${provider}/models/${encodeURIComponent(model)}/params`),
@@ -45,10 +45,10 @@ export const api = {
   setKey: (provider: string, key: string) =>
     req<{ status: string }>('PUT', `/api/keys/${provider}`, { key }),
   sessions: () => req<Session[]>('GET', '/api/sessions'),
-  createSession: (profileId: string) => req<Session>('POST', '/api/sessions', { profile_id: profileId }),
+  createSession: (templateId: string) => req<Session>('POST', '/api/sessions', { template_id: templateId }),
   session: (id: string) => req<Session>('GET', `/api/sessions/${id}`),
   sessionState: (id: string) =>
-    req<{ agent_status: string; pending: { tool_call: { name: string; arguments: string }; reason?: string } | null }>(
+    req<{ status: string; pending: { tool_call: { name: string; arguments: string }; reason?: string } | null }>(
       'GET', `/api/sessions/${id}/state`),
   deleteSession: (id: string) => req<{ status: string }>('DELETE', `/api/sessions/${id}`),
   sendMessage: (id: string, content: string) =>
@@ -61,14 +61,14 @@ export const api = {
   browseWorkspace: () => req<{ path: string }>('POST', '/api/workspace/browse'),
 }
 
-/** SSE-подписка на события сессии. */
-export function subscribeSession(sessionId: string, onEvent: (ev: AgentStreamEvent) => void): () => void {
+/** SSE-подписка на события запуска сессии. */
+export function subscribeSession(sessionId: string, onEvent: (ev: StreamEvent) => void): () => void {
   const es = new EventSource(`/api/sessions/${sessionId}/events`)
   const types = ['status', 'text', 'tool_call', 'tool_result', 'confirmation', 'final', 'error']
   const handlers = types.map((t) => {
     const h = (e: MessageEvent) => {
       try {
-        onEvent(JSON.parse(e.data) as AgentStreamEvent)
+        onEvent(JSON.parse(e.data) as StreamEvent)
       } catch { /* ignore */ }
     }
     es.addEventListener(t, h)
