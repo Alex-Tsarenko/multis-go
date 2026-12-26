@@ -59,7 +59,7 @@ cat README.md
 
 Ограничения: команда выполняется в корне выбранной рабочей области (`/bin/sh -c`, таймаут 120 с); потенциально опасные команды требуют подтверждения. Команда и её полный вывод сохраняются в истории сессии.
 
-Решения анализатора и итоговый маршрут prompt-а пишутся в лог сервера: `prompt analyzer … decision=… confidence=… probabilities=…` и `run … route=slash|command|react`.
+Решения анализатора и итоговый маршрут prompt-а пишутся в лог сервера: `prompt analyzer … decision=… confidence=… probabilities=…` и `run … route=slash:<имя>|command|react`.
 
 ## Разработка frontend
 
