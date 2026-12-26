@@ -24,13 +24,16 @@ const promptAnalyzerMinCommandProbability = 0.8
 const slashHelp = `Доступные команды:
 /help — показать этот список
 /clear — очистить историю сообщений сессии
-/stop — остановить текущий запуск сессии
 /clearlog — очистить лог-файл сервера
-/<команда> — выполнить shell-команду напрямую, например /ls -la`
+/stop — остановить текущий запуск сессии
+/settings — настройки
+/session templates — шаблоны сессий
+/list — список сессий
+/chat — вернуться в чат
+/1 — терминал сессии
+/0 — вернуться из терминала в чат`
 
-// interfaceCommandNames — slash-команды, обрабатываемые интерфейсом
-// без обращения к LLM. Прочие prompt-ы с '/' в начале считаются
-// явными shell-командами (см. isShellCommandPrompt).
+// interfaceCommandNames — встроенные команды, обрабатываемые без LLM.
 var interfaceCommandNames = map[string]bool{
 	"help":     true,
 	"clear":    true,
@@ -42,18 +45,8 @@ func isInterfaceCommandName(name string) bool {
 	return interfaceCommandNames[name]
 }
 
-// isShellCommandPrompt — prompt вида "/<команда>": первый символ '/',
-// далее не пустая shell-команда. "//" не считается командой.
-func isShellCommandPrompt(prompt string) bool {
-	t := strings.TrimSpace(prompt)
-	if !strings.HasPrefix(t, "/") || strings.HasPrefix(t, "//") {
-		return false
-	}
-	return strings.TrimSpace(strings.TrimPrefix(t, "/")) != ""
-}
-
-// parseSlashCommand выделяет имя slash-команды из prompt-а.
-// Возвращает пустое имя, если prompt не является slash-командой.
+// parseSlashCommand выделяет имя встроенной команды из prompt-а.
+// Возвращает пустое имя, если prompt не является встроенной командой.
 func parseSlashCommand(prompt string) (name, rest string) {
 	t := strings.TrimSpace(prompt)
 	if !strings.HasPrefix(t, "/") || strings.HasPrefix(t, "//") {
@@ -70,7 +63,7 @@ func parseSlashCommand(prompt string) (name, rest string) {
 	return name, strings.TrimSpace(strings.TrimPrefix(t, fields[0]))
 }
 
-// runInterfaceCommand обрабатывает slash-команду без обращения к LLM.
+// runInterfaceCommand обрабатывает встроенную команду без обращения к LLM.
 // Пользовательское сообщение уже добавлено в sess.Messages вызывающим кодом.
 func (m *Manager) runInterfaceCommand(ctx context.Context, sessionID string, sess *store.Session, name, rest string) {
 	switch name {

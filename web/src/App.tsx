@@ -8,18 +8,27 @@ import { SettingsView } from './SettingsView'
 
 type View = 'chat' | 'session_templates' | 'settings'
 
-interface ShellCommand {
+interface BuiltinCommand {
   cmd: string
   desc: string
   view: View
   openSessions?: boolean
+  terminal?: boolean
+  // server: команда обрабатывается на сервере — отправляется как сообщение сессии.
+  server?: boolean
 }
 
-const SHELL_COMMANDS: ShellCommand[] = [
+const BUILTIN_COMMANDS: BuiltinCommand[] = [
+  { cmd: '/help', desc: 'Список команд', view: 'chat', server: true },
+  { cmd: '/clear', desc: 'Очистить историю', view: 'chat', server: true },
+  { cmd: '/clearlog', desc: 'Очистить лог сервера', view: 'chat', server: true },
+  { cmd: '/stop', desc: 'Остановить запуск', view: 'chat', server: true },
   { cmd: '/settings', desc: 'Настройки', view: 'settings' },
   { cmd: '/session templates', desc: 'Шаблоны сессий', view: 'session_templates' },
   { cmd: '/list', desc: 'Список сессий', view: 'chat', openSessions: true },
   { cmd: '/chat', desc: 'Вернуться в чат', view: 'chat' },
+  { cmd: '/1', desc: 'Терминал сессии', view: 'chat', terminal: true },
+  { cmd: '/0', desc: 'Вернуться в чат', view: 'chat', terminal: false },
 ]
 
 export default function App() {
@@ -33,6 +42,7 @@ export default function App() {
   const [showNewSession, setShowNewSession] = useState(false)
   const [showSessions, setShowSessions] = useState(false)
   const [pickedSessionTemplate, setPickedSessionTemplate] = useState('')
+  const [termMode, setTermMode] = useState(false)
 
   const refreshSessionTemplates = useCallback(() => {
     api.sessionTemplates().then((t) => setSessionTemplates(t ?? [])).catch((e) => setError(e.message))
@@ -65,16 +75,18 @@ export default function App() {
       if (e.key !== 'Escape') return
       if (showNewSession) { setShowNewSession(false); return }
       if (showSessions) { setShowSessions(false); return }
+      if (termMode) { setTermMode(false); return }
       if (view !== 'chat') setView('chat')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [showNewSession, showSessions, view])
+  }, [showNewSession, showSessions, termMode, view])
 
   const openSession = async (id: string) => {
     log('ui', 'openSession', { id })
     try {
       setCurrent(await api.session(id))
+      setTermMode(false)
       setView('chat')
     } catch (e) {
       setError((e as Error).message)
@@ -89,6 +101,7 @@ export default function App() {
       const s = await api.createSession(templateId)
       await refreshSessions()
       setCurrent(s)
+      setTermMode(false)
       setView('chat')
       setShowNewSession(false)
     } catch (e) {
@@ -115,7 +128,7 @@ export default function App() {
     log('ui', 'deleteSession', { id })
     try {
       await api.deleteSession(id)
-      if (current?.id === id) setCurrent(null)
+      if (current?.id === id) { setCurrent(null); setTermMode(false) }
       refreshSessions()
     } catch (e) {
       setError((e as Error).message)
@@ -124,21 +137,32 @@ export default function App() {
 
   const enabledSessionTemplates = sessionTemplates.filter((t) => t.enabled)
 
-  // Команды вида "/settings" выполняются локально, без отправки агенту.
+  // Встроенные команды вида "/settings" выполняются без LLM.
+  // Локальные меняют интерфейс; server-команды уходят сообщением в сессию.
   // Допускается однозначный префикс (например, "/sett" → "/settings").
-  const runShellCommand = (input: string): boolean => {
+  // Возвращает: 'local' — обработано интерфейсом, 'remote' — команда сессии,
+  // 'unknown' — такой команды нет.
+  const runBuiltinCommand = (input: string): 'local' | 'remote' | 'unknown' => {
     const text = input.trim().toLowerCase()
-    let cmd = SHELL_COMMANDS.find((c) => c.cmd === text)
+    let cmd = BUILTIN_COMMANDS.find((c) => c.cmd === text)
     if (!cmd) {
-      const matches = SHELL_COMMANDS.filter((c) => c.cmd.startsWith(text))
+      const matches = BUILTIN_COMMANDS.filter((c) => c.cmd.startsWith(text))
       if (matches.length === 1) cmd = matches[0]
     }
-    if (!cmd) return false
-    log('ui', 'shellCommand', { cmd: cmd.cmd })
+    if (!cmd) return 'unknown'
+    if (cmd.server) return 'remote'
+    log('ui', 'builtinCommand', { cmd: cmd.cmd })
+    if (cmd.terminal !== undefined) {
+      if (cmd.terminal && !current) {
+        setError('Сначала откройте сессию')
+        return 'local'
+      }
+      setTermMode(cmd.terminal)
+    }
     setView(cmd.view)
     if (cmd.view === 'session_templates') refreshSessionTemplates()
     if (cmd.openSessions) setShowSessions(true)
-    return true
+    return 'local'
   }
 
   // Кнопка «+» и поповер сессий рендерятся внутри поля ввода чата.
@@ -205,8 +229,9 @@ export default function App() {
             template={sessionTemplates.find((t) => t.id === current?.template_id)}
             hasSessionTemplates={enabledSessionTemplates.length > 0}
             settings={settings}
-            shellCommands={SHELL_COMMANDS}
-            onShellCommand={runShellCommand}
+            builtinCommands={BUILTIN_COMMANDS}
+            onBuiltinCommand={runBuiltinCommand}
+            terminalMode={termMode}
             sessionsMenu={sessionsMenu}
             onSessionUpdate={(s) => { setCurrent(s); refreshSessions() }}
             onError={setError}

@@ -277,11 +277,6 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 	switch {
 	case isInterfaceCommandName(slashName):
 		route = "slash:" + slashName
-	case isShellCommandPrompt(prompt):
-		// '/' в начале prompt-а — явный маркер shell-команды:
-		// всё после '/' выполняется напрямую, минуя анализатор.
-		command = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(prompt), "/"))
-		route = "command"
 	default:
 		command = m.detectShellCommand(ctx, sessionID, settings, prompt)
 		if command != "" {

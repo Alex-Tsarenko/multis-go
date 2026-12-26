@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, subscribeSession } from './api'
+import { api, subscribeSession, subscribeTerminal } from './api'
 import { log } from './log'
-import type { RunEvent, SessionTemplate, StreamEvent, HistoryMessage, Session, Settings } from './types'
+import type { RunEvent, SessionTemplate, StreamEvent, HistoryMessage, Session, Settings, TerminalEvent } from './types'
 
 interface Props {
   session: Session | null
   template: SessionTemplate | undefined
   hasSessionTemplates: boolean
   settings: Settings | null
-  shellCommands: { cmd: string; desc: string }[]
-  onShellCommand: (input: string) => boolean
+  builtinCommands: { cmd: string; desc: string }[]
+  onBuiltinCommand: (input: string) => 'local' | 'remote' | 'unknown'
+  terminalMode?: boolean
   sessionsMenu?: React.ReactNode
   onSessionUpdate: (s: Session) => void
   onError: (msg: string) => void
@@ -63,13 +64,15 @@ function statusLabel(s: string): string {
   return STATUS_LABELS[s] ?? s
 }
 
-export function ChatView({ session, template, hasSessionTemplates, settings, shellCommands, onShellCommand, sessionsMenu, onSessionUpdate, onError }: Props) {
+export function ChatView({ session, template, hasSessionTemplates, settings, builtinCommands, onBuiltinCommand, terminalMode = false, sessionsMenu, onSessionUpdate, onError }: Props) {
   const [messages, setMessages] = useState<HistoryMessage[]>([])
   const [live, setLive] = useState<LiveEvent[]>([])
   const [input, setInput] = useState('')
   const [runStatus, setRunStatus] = useState('idle')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [showScrollBtn, setShowScrollBtn] = useState(false)
+  const [termOutput, setTermOutput] = useState('')
+  const [termInput, setTermInput] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
   const sessionIdRef = useRef<string | null>(null)
@@ -82,11 +85,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
     return key ? filters[key] !== false : true
   }, [filters])
 
-  // Автодополнение shell-команд при вводе текста, начинающегося с '/'.
+  // Автодополнение встроенных команд при вводе текста, начинающегося с '/'.
   const cmdQuery = input.startsWith('/') ? input.trim().toLowerCase() : null
   const cmdSuggestions = cmdQuery === null
     ? []
-    : shellCommands.filter((c) => c.cmd.startsWith(cmdQuery))
+    : builtinCommands.filter((c) => c.cmd.startsWith(cmdQuery))
 
   // Загрузка истории и SSE-подписка при смене сессии.
   useEffect(() => {
@@ -135,12 +138,37 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.id])
 
+  // Подписка на вывод терминала, пока включён режим /1.
+  useEffect(() => {
+    if (!terminalMode || !session) {
+      setTermOutput('')
+      setTermInput('')
+      return
+    }
+    const sid = session.id
+    setTermOutput('')
+    setTermInput('')
+    const unsub = subscribeTerminal(sid, (ev: TerminalEvent) => {
+      if (sessionIdRef.current !== sid) return
+      if (ev.type === 'out' && ev.content) {
+        setTermOutput((prev) => (prev + ev.content!).slice(-200000))
+      } else if (ev.type === 'done') {
+        setTermOutput((prev) => {
+          const sep = prev === '' || prev.endsWith('\n') ? '' : '\n'
+          return prev + `${sep}[exit ${ev.code ?? 0}]\n`
+        })
+      }
+    })
+    return unsub
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [terminalMode, session?.id])
+
   // Автопрокрутка — только если пользователь и так у нижнего края.
   useEffect(() => {
     if (stickBottom.current) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
-  }, [messages, live])
+  }, [messages, live, termOutput])
 
   const onMessagesScroll = () => {
     const el = messagesRef.current
@@ -213,7 +241,10 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
   const runCommand = (text: string) => {
     const t = text.trim()
     setInput('')
-    if (!t.startsWith('/') || !onShellCommand(t)) {
+    const r = t.startsWith('/') ? onBuiltinCommand(t) : 'unknown'
+    if (r === 'remote') {
+      onError('Команда доступна только в открытой сессии')
+    } else if (r !== 'local') {
       onError(`Неизвестная команда: ${t}`)
     }
   }
@@ -221,9 +252,19 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
   const send = async () => {
     if (!session || !input.trim()) return
     const content = input.trim()
+    // Встроенные команды: локальные (/settings, /1, /0…) обрабатывает
+    // интерфейс, серверные (/help, /clear…) уходят сообщением в сессию.
     if (content.startsWith('/')) {
-      runCommand(content)
-      return
+      const r = onBuiltinCommand(content)
+      if (r === 'local') {
+        setInput('')
+        return
+      }
+      if (r === 'unknown') {
+        setInput('')
+        onError(`Неизвестная команда: ${content}`)
+        return
+      }
     }
     log('ui', 'sendMessage', { session: session.id, len: content.length })
     setInput('')
@@ -234,6 +275,25 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
       setMessages((prev) => [...prev, { role: 'user', content }])
     } catch (e) {
       setInput(content) // вернуть текст при ошибке
+      onError((e as Error).message)
+    }
+  }
+
+  // Строка терминала: '/0' — локальный выход в чат, остальное — в shell.
+  const sendTerm = async () => {
+    if (!session) return
+    const line = termInput
+    setTermInput('')
+    if (!line.trim()) return
+    if (line === '/0') {
+      onBuiltinCommand('/0')
+      return
+    }
+    log('ui', 'terminalInput', { session: session.id, len: line.length })
+    setTermOutput((prev) => prev + `$ ${line}\n`)
+    try {
+      await api.terminalInput(session.id, line)
+    } catch (e) {
       onError((e as Error).message)
     }
   }
@@ -318,17 +378,25 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
     }
   }
 
+  const termActive = terminalMode && !!session
+
   return (
     <div className="chat">
       <div className="messages" ref={messagesRef} onScroll={onMessagesScroll}>
-        {blocks.map((b) => (
-          <MessageBlock key={b.key} msg={b.msg} toolResults={b.tools} showEvent={showEvent} />
-        ))}
-        {live.filter((e) => showEvent(e.type)).map((e, i) => (
-          <EventRow key={`live-${i}`} ev={e} live />
-        ))}
-        {waiting && pendingConfirm && (
-          <ConfirmCard pending={pendingConfirm} onConfirm={confirm} />
+        {termActive ? (
+          <pre className="term-out">{termOutput || 'Терминал сессии — введите команду.'}</pre>
+        ) : (
+          <>
+            {blocks.map((b) => (
+              <MessageBlock key={b.key} msg={b.msg} toolResults={b.tools} showEvent={showEvent} />
+            ))}
+            {live.filter((e) => showEvent(e.type)).map((e, i) => (
+              <EventRow key={`live-${i}`} ev={e} live />
+            ))}
+            {waiting && pendingConfirm && (
+              <ConfirmCard pending={pendingConfirm} onConfirm={confirm} />
+            )}
+          </>
         )}
         <div ref={bottomRef} />
       </div>
@@ -339,28 +407,45 @@ export function ChatView({ session, template, hasSessionTemplates, settings, she
       <div className="chat-bottom">
       <div className="composer">
         {sessionsMenu}
-        {cmdSuggestions.length > 0 && (
-          <div className="cmd-suggest" role="listbox" aria-label="Команды">
-            {cmdSuggestions.map((c) => (
-              <button key={c.cmd} type="button" className="cmd-item" onClick={() => setInput(c.cmd)}>
-                <span className="mono">{c.cmd}</span>
-                <span className="cmd-desc muted">{c.desc}</span>
-              </button>
-            ))}
-          </div>
+        {termActive ? (
+          <>
+            <span className="cmd-prompt term-prompt" aria-hidden="true">$</span>
+            <input
+              className="term-input"
+              value={termInput}
+              onChange={(e) => setTermInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendTerm() } }}
+              placeholder="Команда… (/0 или Esc — вернуться в чат)"
+              aria-label="Команда терминала"
+              autoFocus
+            />
+          </>
+        ) : (
+          <>
+            {cmdSuggestions.length > 0 && (
+              <div className="cmd-suggest" role="listbox" aria-label="Команды">
+                {cmdSuggestions.map((c) => (
+                  <button key={c.cmd} type="button" className="cmd-item" onClick={() => setInput(c.cmd)}>
+                    <span className="mono">{c.cmd}</span>
+                    <span className="cmd-desc muted">{c.desc}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+              placeholder="Сообщение… (Enter — отправить, Shift+Enter — новая строка)"
+              disabled={busy}
+              rows={2}
+              aria-label="Сообщение"
+            />
+            <button className="primary" onClick={send} disabled={!input.trim() || busy} aria-label="Отправить сообщение">
+              Отправить
+            </button>
+          </>
         )}
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
-          placeholder="Сообщение… (Enter — отправить, Shift+Enter — новая строка)"
-          disabled={busy}
-          rows={2}
-          aria-label="Сообщение"
-        />
-        <button className="primary" onClick={send} disabled={!input.trim() || busy} aria-label="Отправить сообщение">
-          Отправить
-        </button>
       </div>
 
       <div className="chat-header">

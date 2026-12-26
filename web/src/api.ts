@@ -1,6 +1,6 @@
 import { log } from './log'
 import type {
-  StreamEvent, ModelInfo, ParamSet, SessionTemplate, ProviderInfo, Session, Settings,
+  StreamEvent, ModelInfo, ParamSet, SessionTemplate, ProviderInfo, Session, Settings, TerminalEvent,
 } from './types'
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -59,6 +59,8 @@ export const api = {
   settings: () => req<Settings>('GET', '/api/settings'),
   saveSettings: (s: Settings) => req<Settings>('PUT', '/api/settings', s),
   browseWorkspace: () => req<{ path: string }>('POST', '/api/workspace/browse'),
+  terminalInput: (id: string, data: string) =>
+    req<{ status: string }>('POST', `/api/sessions/${id}/terminal/input`, { data }),
 }
 
 /** SSE-подписка на события запуска сессии. */
@@ -76,6 +78,21 @@ export function subscribeSession(sessionId: string, onEvent: (ev: StreamEvent) =
   })
   return () => {
     for (const [t, h] of handlers) es.removeEventListener(t, h)
+    es.close()
+  }
+}
+
+/** SSE-подписка на вывод терминала сессии. */
+export function subscribeTerminal(sessionId: string, onEvent: (ev: TerminalEvent) => void): () => void {
+  const es = new EventSource(`/api/sessions/${sessionId}/terminal/events`)
+  const h = (e: MessageEvent) => {
+    try {
+      onEvent(JSON.parse(e.data) as TerminalEvent)
+    } catch { /* ignore */ }
+  }
+  es.addEventListener('terminal', h)
+  return () => {
+    es.removeEventListener('terminal', h)
     es.close()
   }
 }

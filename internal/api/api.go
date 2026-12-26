@@ -19,12 +19,14 @@ import (
 	"multis-go/internal/providers/factory"
 	"multis-go/internal/run"
 	"multis-go/internal/store"
+	"multis-go/internal/terminal"
 )
 
 // Server — HTTP-сервер приложения.
 type Server struct {
 	store     *store.Store
 	runner    *run.Manager
+	terms     *terminal.Manager
 	mux       *http.ServeMux
 	staticDir string
 	staticFS  http.FileSystem
@@ -43,6 +45,7 @@ func NewServer(st *store.Store, staticDir string) *Server {
 		return factory.New(providerID, keys)
 	}
 	s.runner = run.NewManager(st, pf)
+	s.terms = terminal.NewManager()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
@@ -65,6 +68,8 @@ func NewServer(st *store.Store, staticDir string) *Server {
 	mux.HandleFunc("GET /api/sessions/{id}/events", s.sessionEvents)
 	mux.HandleFunc("POST /api/sessions/{id}/confirm", s.confirmAction)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.stopSession)
+	mux.HandleFunc("GET /api/sessions/{id}/terminal/events", s.terminalEvents)
+	mux.HandleFunc("POST /api/sessions/{id}/terminal/input", s.terminalInput)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.setSettings)
 	mux.HandleFunc("POST /api/workspace/browse", s.browseWorkspace)
@@ -339,6 +344,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.runner.Remove(id)
+	s.terms.Remove(id)
 	if err := s.store.DeleteSession(id); err != nil {
 		writeError(w, 500, err.Error())
 		return
@@ -426,6 +432,92 @@ func (s *Server) confirmAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stopSession(w http.ResponseWriter, r *http.Request) {
 	s.runner.Stop(r.PathValue("id"))
 	writeJSON(w, 200, map[string]string{"status": "stopped"})
+}
+
+// sessionWorkspace возвращает рабочую область сессии для терминала.
+func (s *Server) sessionWorkspace(w http.ResponseWriter, r *http.Request) (string, bool) {
+	sess, err := s.store.LoadSession(r.PathValue("id"))
+	if err != nil {
+		writeError(w, 404, "сессия не найдена")
+		return "", false
+	}
+	if sess.Workspace == "" {
+		writeError(w, 400, "у сессии не задана рабочая область")
+		return "", false
+	}
+	return sess.Workspace, true
+}
+
+// terminalEvents — SSE-поток вывода shell-сеанса сессии.
+func (s *Server) terminalEvents(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	ws, ok := s.sessionWorkspace(w, r)
+	if !ok {
+		return
+	}
+	if err := s.terms.Ensure(sessionID, ws); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, 500, "streaming не поддерживается")
+		return
+	}
+
+	ch, unsub := s.terms.Subscribe(sessionID)
+	defer unsub()
+
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			data, _ := json.Marshal(ev)
+			fmt.Fprintf(w, "event: terminal\ndata: %s\n\n", data)
+			flusher.Flush()
+		}
+	}
+}
+
+// terminalInput принимает строку команды для shell-сеанса сессии.
+func (s *Server) terminalInput(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Data string `json:"data"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeError(w, 400, "невалидный JSON")
+		return
+	}
+	if strings.ContainsAny(body.Data, "\r\n") || strings.TrimSpace(body.Data) == "" {
+		writeError(w, 400, "data должна быть одной непустой строкой")
+		return
+	}
+	sessionID := r.PathValue("id")
+	ws, ok := s.sessionWorkspace(w, r)
+	if !ok {
+		return
+	}
+	if err := s.terms.Ensure(sessionID, ws); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if err := s.terms.Input(sessionID, body.Data); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 202, map[string]string{"status": "accepted"})
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {

@@ -93,3 +93,9 @@ export interface StreamEvent {
   data?: unknown
   ts?: string
 }
+
+export interface TerminalEvent {
+  type: 'out' | 'done' | string
+  content?: string
+  code?: number
+}
