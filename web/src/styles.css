@@ -389,7 +389,7 @@ input.grow { flex: 1; }
   font-size: 13px;
   text-align: left;
 }
-.cmd-item:hover { background: var(--bg-hover); }
+.cmd-item:hover, .cmd-item.active { background: var(--bg-hover); }
 .cmd-item .cmd-desc { margin-left: auto; }
 
 /* ---------- терминал сессии ---------- */

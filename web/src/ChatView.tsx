@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { api, subscribeSession, subscribeTerminal } from './api'
 import { log } from './log'
 import type { RunEvent, SessionTemplate, StreamEvent, HistoryMessage, Session, Settings, TerminalEvent } from './types'
@@ -64,6 +64,83 @@ function statusLabel(s: string): string {
   return STATUS_LABELS[s] ?? s
 }
 
+const HIST_LIMIT = 200
+
+function loadHistory(key: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+// История введённых промптов в localStorage: ArrowUp — старше, ArrowDown — новее,
+// в конце истории возвращается сохранённый черновик.
+function usePromptHistory(storageKey: string, value: string, setValue: (v: string) => void) {
+  const [hist, setHist] = useState<string[]>([])
+  const [pos, setPos] = useState(-1) // -1 — черновик, 0 — самая свежая запись
+  const draft = useRef('')
+
+  useEffect(() => {
+    setHist(loadHistory(storageKey))
+    setPos(-1)
+    draft.current = ''
+  }, [storageKey])
+
+  const onChange = (v: string) => {
+    setPos(-1)
+    draft.current = ''
+    setValue(v)
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>): boolean => {
+    if (hist.length === 0) return false
+    const el = e.currentTarget as HTMLInputElement | HTMLTextAreaElement
+    const caret = el.selectionStart ?? value.length
+    if (e.key === 'ArrowUp') {
+      // В многострочном поле вверх работает только с первой строки.
+      if (value.slice(0, caret).includes('\n')) return false
+      e.preventDefault()
+      if (pos === -1) draft.current = value
+      const next = Math.min(pos + 1, hist.length - 1)
+      setPos(next)
+      setValue(hist[next])
+      return true
+    }
+    if (e.key === 'ArrowDown') {
+      if (pos === -1) return false
+      if (value.slice(caret).includes('\n')) return false
+      e.preventDefault()
+      const next = pos - 1
+      if (next < 0) {
+        setPos(-1)
+        setValue(draft.current)
+      } else {
+        setPos(next)
+        setValue(hist[next])
+      }
+      return true
+    }
+    return false
+  }
+
+  const remember = (v: string) => {
+    const t = v.trim()
+    if (!t) return
+    setHist((prev) => {
+      if (prev[0] === t) return prev
+      const next = [t, ...prev].slice(0, HIST_LIMIT)
+      try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+    setPos(-1)
+    draft.current = ''
+  }
+
+  return { onChange, onKeyDown, remember }
+}
+
 export function ChatView({ session, template, hasSessionTemplates, settings, builtinCommands, onBuiltinCommand, terminalMode = false, sessionsMenu, onSessionUpdate, onError }: Props) {
   const [messages, setMessages] = useState<HistoryMessage[]>([])
   const [live, setLive] = useState<LiveEvent[]>([])
@@ -73,8 +150,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
   const [showScrollBtn, setShowScrollBtn] = useState(false)
   const [termOutput, setTermOutput] = useState('')
   const [termInput, setTermInput] = useState('')
+  const [cmdSel, setCmdSel] = useState(0)
   const bottomRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
+  const promptRef = useRef<HTMLElement | null>(null)
+  const setPromptRef = (el: HTMLInputElement | HTMLTextAreaElement | null) => { promptRef.current = el }
   const sessionIdRef = useRef<string | null>(null)
   const stickBottom = useRef(true)
 
@@ -90,6 +170,38 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
   const cmdSuggestions = cmdQuery === null
     ? []
     : builtinCommands.filter((c) => c.cmd.startsWith(cmdQuery))
+
+  // Сброс выделения при смене запроса; зажимание в пределах списка.
+  useEffect(() => { setCmdSel(0) }, [cmdQuery])
+  const selIndex = cmdSuggestions.length === 0 ? -1 : Math.min(cmdSel, cmdSuggestions.length - 1)
+
+  const moveCmdSel = (dir: 1 | -1) => {
+    if (cmdSuggestions.length === 0) return
+    setCmdSel((s) => (s + dir + cmdSuggestions.length) % cmdSuggestions.length)
+  }
+
+  const pickCmd = (i: number) => setInput(cmdSuggestions[i].cmd)
+
+  // Обработка клавиш при открытой подсказке команд.
+  // Возвращает true, если клавиша обработана и отправлять не нужно.
+  const cmdKeyDown = (e: KeyboardEvent<HTMLElement>): boolean => {
+    if (cmdSuggestions.length === 0) return false
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveCmdSel(1); return true }
+    if (e.key === 'ArrowUp') { e.preventDefault(); moveCmdSel(-1); return true }
+    if (e.key === 'Enter' && selIndex >= 0) {
+      const picked = cmdSuggestions[selIndex].cmd
+      if (input.trim() !== picked) {
+        e.preventDefault()
+        pickCmd(selIndex)
+        return true
+      }
+    }
+    return false
+  }
+
+  // История промптов: чат и терминал хранятся отдельно для каждой сессии.
+  const chatHistory = usePromptHistory(`multis:hist:chat:${session?.id ?? 'none'}`, input, setInput)
+  const termHistory = usePromptHistory(`multis:hist:term:${session?.id ?? 'none'}`, termInput, setTermInput)
 
   // Загрузка истории и SSE-подписка при смене сессии.
   useEffect(() => {
@@ -162,6 +274,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     return unsub
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalMode, session?.id])
+
+  // Фокус в поле ввода при открытии чата, смене сессии и выходе из терминала.
+  useEffect(() => {
+    promptRef.current?.focus()
+  }, [session?.id, terminalMode])
 
   // Автопрокрутка — только если пользователь и так у нижнего края.
   useEffect(() => {
@@ -241,6 +358,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
   const runCommand = (text: string) => {
     const t = text.trim()
     setInput('')
+    chatHistory.remember(t)
     const r = t.startsWith('/') ? onBuiltinCommand(t) : 'unknown'
     if (r === 'remote') {
       onError('Команда доступна только в открытой сессии')
@@ -268,6 +386,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     }
     log('ui', 'sendMessage', { session: session.id, len: content.length })
     setInput('')
+    chatHistory.remember(content)
     try {
       await api.sendMessage(session.id, content)
       setLive([])
@@ -291,6 +410,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     }
     log('ui', 'terminalInput', { session: session.id, len: line.length })
     setTermOutput((prev) => prev + `$ ${line}\n`)
+    termHistory.remember(line)
     try {
       await api.terminalInput(session.id, line)
     } catch (e) {
@@ -327,8 +447,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
         <div className="cmd-wrap">
           {cmdSuggestions.length > 0 && (
             <div className="cmd-suggest" role="listbox" aria-label="Команды">
-              {cmdSuggestions.map((c) => (
-                <button key={c.cmd} type="button" className="cmd-item" onClick={() => setInput(c.cmd)}>
+              {cmdSuggestions.map((c, i) => (
+                <button key={c.cmd} type="button" role="option" aria-selected={i === selIndex}
+                  className={`cmd-item${i === selIndex ? ' active' : ''}`}
+                  onMouseEnter={() => setCmdSel(i)}
+                  onClick={() => pickCmd(i)}>
                   <span className="mono">{c.cmd}</span>
                   <span className="cmd-desc muted">{c.desc}</span>
                 </button>
@@ -339,9 +462,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
             {sessionsMenu}
             <span className="cmd-prompt" aria-hidden="true">›</span>
             <input
+              ref={setPromptRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => chatHistory.onChange(e.target.value)}
               onKeyDown={(e) => {
+                if (cmdKeyDown(e) || chatHistory.onKeyDown(e)) return
                 if (e.key === 'Enter') {
                   e.preventDefault()
                   const t = input.trim()
@@ -413,8 +538,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
             <input
               className="term-input"
               value={termInput}
-              onChange={(e) => setTermInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); sendTerm() } }}
+              onChange={(e) => termHistory.onChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (termHistory.onKeyDown(e)) return
+                if (e.key === 'Enter') { e.preventDefault(); sendTerm() }
+              }}
               placeholder="Команда… (/0 или Esc — вернуться в чат)"
               aria-label="Команда терминала"
               autoFocus
@@ -424,8 +552,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
           <>
             {cmdSuggestions.length > 0 && (
               <div className="cmd-suggest" role="listbox" aria-label="Команды">
-                {cmdSuggestions.map((c) => (
-                  <button key={c.cmd} type="button" className="cmd-item" onClick={() => setInput(c.cmd)}>
+                {cmdSuggestions.map((c, i) => (
+                  <button key={c.cmd} type="button" role="option" aria-selected={i === selIndex}
+                    className={`cmd-item${i === selIndex ? ' active' : ''}`}
+                    onMouseEnter={() => setCmdSel(i)}
+                    onClick={() => pickCmd(i)}>
                     <span className="mono">{c.cmd}</span>
                     <span className="cmd-desc muted">{c.desc}</span>
                   </button>
@@ -433,9 +564,13 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
               </div>
             )}
             <textarea
+              ref={setPromptRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+              onChange={(e) => chatHistory.onChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (cmdKeyDown(e) || chatHistory.onKeyDown(e)) return
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
+              }}
               placeholder="Сообщение… (Enter — отправить, Shift+Enter — новая строка)"
               disabled={busy}
               rows={2}
