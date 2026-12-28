@@ -29,6 +29,7 @@ const (
 // Registry — реестр инструментов агента.
 type Registry struct {
 	tools map[string]Tool
+	order []string
 }
 
 // NewRegistry создаёт реестр со всеми инструментами v1.
@@ -40,7 +41,9 @@ func NewRegistry() *Registry {
 		editFile{},
 		runCommand{},
 	} {
-		r.tools[t.Spec().Name] = t
+		name := t.Spec().Name
+		r.tools[name] = t
+		r.order = append(r.order, name)
 	}
 	return r
 }
@@ -51,11 +54,11 @@ func (r *Registry) Get(name string) (Tool, bool) {
 	return t, ok
 }
 
-// Specs возвращает описания всех инструментов для модели.
+// Specs возвращает описания всех инструментов для модели в стабильном порядке.
 func (r *Registry) Specs() []providers.ToolSpec {
-	out := make([]providers.ToolSpec, 0, len(r.tools))
-	for _, t := range r.tools {
-		out = append(out, t.Spec())
+	out := make([]providers.ToolSpec, 0, len(r.order))
+	for _, name := range r.order {
+		out = append(out, r.tools[name].Spec())
 	}
 	return out
 }
