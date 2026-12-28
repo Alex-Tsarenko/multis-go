@@ -245,9 +245,18 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 						} `json:"parts"`
 					} `json:"content"`
 				} `json:"candidates"`
+				UsageMetadata *struct {
+					PromptTokens     int `json:"promptTokenCount"`
+					CandidatesTokens int `json:"candidatesTokenCount"`
+				} `json:"usageMetadata"`
 			}
 			if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 				continue
+			}
+			if chunk.UsageMetadata != nil && !send(providers.StreamEvent{Type: "usage", Usage: &providers.TokenUsage{
+				Prompt: chunk.UsageMetadata.PromptTokens, Completion: chunk.UsageMetadata.CandidatesTokens,
+			}}) {
+				return
 			}
 			for _, cand := range chunk.Candidates {
 				for _, pt := range cand.Content.Parts {

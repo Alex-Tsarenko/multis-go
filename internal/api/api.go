@@ -334,6 +334,7 @@ func (s *Server) sessionState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"status":  string(s.runner.Status(r.PathValue("id"))),
 		"pending": s.runner.Pending(r.PathValue("id")),
+		"usage":   s.runner.Usage(r.PathValue("id")),
 	})
 }
 

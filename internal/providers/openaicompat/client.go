@@ -149,13 +149,19 @@ type toolCall struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Stream      bool          `json:"stream"`
-	Temperature *float64      `json:"temperature,omitempty"`
-	MaxTokens   *int          `json:"max_tokens,omitempty"`
-	Tools       []toolSpec    `json:"tools,omitempty"`
-	ToolChoice  any           `json:"tool_choice,omitempty"`
+	Model         string         `json:"model"`
+	Messages      []chatMessage  `json:"messages"`
+	Stream        bool           `json:"stream"`
+	StreamOptions *streamOptions `json:"stream_options,omitempty"`
+	Temperature   *float64       `json:"temperature,omitempty"`
+	MaxTokens     *int           `json:"max_tokens,omitempty"`
+	Tools         []toolSpec     `json:"tools,omitempty"`
+	ToolChoice    any            `json:"tool_choice,omitempty"`
+}
+
+// streamOptions запрашивает usage в последнем чанке стрима.
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 type toolSpec struct {
@@ -186,7 +192,7 @@ func (c *Client) Chat(ctx context.Context, req providers.ChatRequest) (<-chan pr
 		msgs = append(msgs, cm)
 	}
 
-	body := chatRequest{Model: req.Model, Messages: msgs, Stream: true}
+	body := chatRequest{Model: req.Model, Messages: msgs, Stream: true, StreamOptions: &streamOptions{IncludeUsage: true}}
 	if req.Temperature != 0 {
 		body.Temperature = &req.Temperature
 	}
@@ -360,9 +366,21 @@ func (c *Client) Chat(ctx context.Context, req providers.ChatRequest) (<-chan pr
 					} `json:"delta"`
 					FinishReason *string `json:"finish_reason"`
 				} `json:"choices"`
+				Usage *struct {
+					PromptTokens     int `json:"prompt_tokens"`
+					CompletionTokens int `json:"completion_tokens"`
+				} `json:"usage"`
 			}
 			if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 				continue
+			}
+			// Usage приходит отдельным чанком без choices.
+			if chunk.Usage != nil {
+				if !send(providers.StreamEvent{Type: "usage", Usage: &providers.TokenUsage{
+					Prompt: chunk.Usage.PromptTokens, Completion: chunk.Usage.CompletionTokens,
+				}}) {
+					return
+				}
 			}
 			if len(chunk.Choices) == 0 {
 				continue

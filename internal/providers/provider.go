@@ -45,12 +45,19 @@ type ParamSet struct {
 	Params []ParamInfo `json:"params"`
 }
 
+// TokenUsage — счётчики токенов, сообщаемые провайдером.
+type TokenUsage struct {
+	Prompt     int `json:"prompt"`
+	Completion int `json:"completion"`
+}
+
 // StreamEvent — событие потокового ответа провайдера.
 type StreamEvent struct {
-	Type      string     `json:"type"` // text|tool_call|done|error
-	Text      string     `json:"text,omitempty"`
-	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
-	Err       string     `json:"error,omitempty"`
+	Type      string      `json:"type"` // text|tool_call|done|error|usage
+	Text      string      `json:"text,omitempty"`
+	ToolCalls []ToolCall  `json:"tool_calls,omitempty"`
+	Err       string      `json:"error,omitempty"`
+	Usage     *TokenUsage `json:"usage,omitempty"`
 }
 
 // ChatRequest — запрос на один шаг чата.

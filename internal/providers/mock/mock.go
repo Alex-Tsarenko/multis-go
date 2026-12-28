@@ -77,6 +77,7 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 			return
 		}
 		out <- providers.StreamEvent{Type: "text", Text: "Mock response: " + last}
+		out <- providers.StreamEvent{Type: "usage", Usage: &providers.TokenUsage{Prompt: 128, Completion: 16}}
 		out <- providers.StreamEvent{Type: "done"}
 	}()
 	return out, nil

@@ -48,7 +48,7 @@ export const api = {
   createSession: (templateId: string) => req<Session>('POST', '/api/sessions', { template_id: templateId }),
   session: (id: string) => req<Session>('GET', `/api/sessions/${id}`),
   sessionState: (id: string) =>
-    req<{ status: string; pending: { tool_call: { name: string; arguments: string }; reason?: string } | null }>(
+    req<{ status: string; pending: { tool_call: { name: string; arguments: string }; reason?: string } | null; usage: { prompt: number; completion: number } | null }>(
       'GET', `/api/sessions/${id}/state`),
   deleteSession: (id: string) => req<{ status: string }>('DELETE', `/api/sessions/${id}`),
   sendMessage: (id: string, content: string) =>
@@ -66,7 +66,7 @@ export const api = {
 /** SSE-подписка на события запуска сессии. */
 export function subscribeSession(sessionId: string, onEvent: (ev: StreamEvent) => void): () => void {
   const es = new EventSource(`/api/sessions/${sessionId}/events`)
-  const types = ['status', 'text', 'tool_call', 'tool_result', 'confirmation', 'final', 'error']
+  const types = ['status', 'text', 'tool_call', 'tool_result', 'confirmation', 'final', 'error', 'usage']
   const handlers = types.map((t) => {
     const h = (e: MessageEvent) => {
       try {

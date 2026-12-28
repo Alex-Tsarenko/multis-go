@@ -52,6 +52,7 @@ type runtime struct {
 	pending *PendingConfirmation
 	confirm chan bool
 	events  []Event // события текущего запуска (для истории)
+	usage   *providers.TokenUsage
 }
 
 // Manager управляет ReAct-циклами всех сессий.
@@ -151,6 +152,7 @@ func (m *Manager) Submit(sessionID, content string) error {
 		return fmt.Errorf("сессия уже выполняется")
 	}
 	r.events = nil
+	r.usage = nil
 	r.status = StatusRunning
 	r.mu.Unlock()
 
@@ -216,6 +218,14 @@ func (m *Manager) Pending(sessionID string) *PendingConfirmation {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.pending
+}
+
+// Usage возвращает последние счётчики токенов провайдера (для UI при переподключении).
+func (m *Manager) Usage(sessionID string) *providers.TokenUsage {
+	r := m.runtime(sessionID)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.usage
 }
 
 func (m *Manager) setStatus(sessionID string, s Status) {
@@ -381,6 +391,14 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 				toolCalls = append(toolCalls, ev.ToolCalls...)
 			case "error":
 				streamErr = ev.Err
+			case "usage":
+				if ev.Usage != nil {
+					r := m.runtime(sessionID)
+					r.mu.Lock()
+					r.usage = ev.Usage
+					r.mu.Unlock()
+					m.emit(sessionID, Event{Type: "usage", Data: ev.Usage})
+				}
 			}
 			if ctx.Err() != nil {
 				return

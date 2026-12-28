@@ -375,7 +375,9 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 						} `json:"function"`
 					} `json:"tool_calls"`
 				} `json:"message"`
-				Done bool `json:"done"`
+				Done            bool `json:"done"`
+				PromptEvalCount int  `json:"prompt_eval_count"`
+				EvalCount       int  `json:"eval_count"`
 			}
 			if err := json.Unmarshal(line, &chunk); err != nil {
 				continue
@@ -391,6 +393,12 @@ func (p *Provider) Chat(ctx context.Context, req providers.ChatRequest) (<-chan 
 				})
 			}
 			if chunk.Done {
+				if chunk.PromptEvalCount > 0 && !send(providers.StreamEvent{
+					Type:  "usage",
+					Usage: &providers.TokenUsage{Prompt: chunk.PromptEvalCount, Completion: chunk.EvalCount},
+				}) {
+					return
+				}
 				if len(pending) > 0 && !send(providers.StreamEvent{Type: "tool_call", ToolCalls: pending}) {
 					return
 				}

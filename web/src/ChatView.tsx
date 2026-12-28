@@ -147,6 +147,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
   const [input, setInput] = useState('')
   const [runStatus, setRunStatus] = useState('idle')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
+  const [ctxUsage, setCtxUsage] = useState<{ prompt: number; completion: number } | null>(null)
   const [showScrollBtn, setShowScrollBtn] = useState(false)
   const [termOutput, setTermOutput] = useState('')
   const [termInput, setTermInput] = useState('')
@@ -216,6 +217,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     setMessages(session.messages ?? [])
     setLive([])
     setPendingConfirm(null)
+    setCtxUsage(null)
     setRunStatus('idle')
     stickBottom.current = true
     setShowScrollBtn(false)
@@ -223,6 +225,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     api.sessionState(session.id).then((st) => {
       if (sessionIdRef.current !== session.id) return
       setRunStatus(st.status)
+      if (st.usage) setCtxUsage(st.usage)
       if (st.pending) {
         setPendingConfirm({
           name: st.pending.tool_call.name,
@@ -352,6 +355,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
         setLive((prev) => [...prev, { type: 'error', content: ev.content ?? '' }])
         setTimeout(reload, 300)
         break
+      case 'usage': {
+        const u = ev.data as { prompt?: number; completion?: number } | undefined
+        if (u?.prompt) setCtxUsage({ prompt: u.prompt, completion: u.completion ?? 0 })
+        break
+      }
     }
   }
 
@@ -505,6 +513,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
 
   const termActive = terminalMode && !!session
 
+  // Размер окна: явный num_ctx из provider_options шаблона, иначе дефолт Ollama (4096).
+  const numCtxOpt = template?.params.provider_options?.num_ctx
+  const ctxWindow = typeof numCtxOpt === 'number' && numCtxOpt > 0 ? Math.floor(numCtxOpt)
+    : template?.provider === 'ollama' ? 4096 : null
+
   return (
     <div className="chat">
       <div className="messages" ref={messagesRef} onScroll={onMessagesScroll}>
@@ -593,6 +606,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
         <div className="chat-meta muted">
           {template ? `${template.name} · ${template.provider}/${template.model}` : ''}
           {session.workspace && <span className="chat-ws" title={session.workspace}> · {session.workspace}</span>}
+          {ctxUsage && (
+            <span className="chat-ctx" title="Токены контекстного окна">
+              {' '}· контекст: {fmtTokens(ctxUsage.prompt)}{ctxWindow ? ` / ${fmtTokens(ctxWindow)}` : ''}
+            </span>
+          )}
         </div>
         {running && (
           <button className="danger chat-stop" onClick={stop} aria-label="Остановить запуск">■ Стоп</button>
@@ -601,6 +619,10 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
       </div>
     </div>
   )
+}
+
+function fmtTokens(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
 }
 
 // formatArgs делает JSON-аргументы читаемыми (pretty print).
