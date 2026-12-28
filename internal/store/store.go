@@ -46,6 +46,8 @@ type Settings struct {
 	DisplayFilters  DisplayFilters  `yaml:"display_filters" json:"display_filters"`
 	MaxRunSteps     int             `yaml:"max_run_steps,omitempty" json:"max_run_steps"`
 	HelperTemplates HelperTemplates `yaml:"helper_templates" json:"helper_templates"`
+	// TerminalPlugin — имя плагина из plugins/, анализирующего команды терминала.
+	TerminalPlugin string `yaml:"terminal_plugin,omitempty" json:"terminal_plugin"`
 }
 
 // HelperTemplates — назначение вспомогательных агентов: ID шаблонов сессий.

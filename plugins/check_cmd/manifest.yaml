@@ -14,5 +14,5 @@ arguments:
     required: true
     description: Команда для анализа
 output:
-  format: text
+  format: json
   fields: [risk, reason]

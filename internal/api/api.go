@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"multis-go/internal/params"
+	"multis-go/internal/plugins"
 	"multis-go/internal/providers"
 	"multis-go/internal/providers/factory"
 	"multis-go/internal/run"
@@ -70,6 +71,7 @@ func NewServer(st *store.Store, staticDir string) *Server {
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.stopSession)
 	mux.HandleFunc("GET /api/sessions/{id}/terminal/events", s.terminalEvents)
 	mux.HandleFunc("POST /api/sessions/{id}/terminal/input", s.terminalInput)
+	mux.HandleFunc("POST /api/sessions/{id}/terminal/confirm", s.terminalConfirm)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.setSettings)
 	mux.HandleFunc("POST /api/workspace/browse", s.browseWorkspace)
@@ -514,11 +516,78 @@ func (s *Server) terminalInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
+	// Плагин анализа команд (settings.terminal_plugin): risk=safe — выполняем
+	// сразу, любая другая оценка или ошибка проверки — команда откладывается
+	// до подтверждения пользователя через /terminal/confirm.
+	if st, err := s.store.LoadSettings(); err == nil && st.TerminalPlugin != "" {
+		res, perr := plugins.Check(r.Context(), st.TerminalPlugin, ws, body.Data)
+		if perr != nil {
+			log.Printf("[terminal] plugin=%s session=%s error=%q", st.TerminalPlugin, sessionID, perr)
+			s.deferTerminalCommand(w, sessionID, body.Data,
+				fmt.Sprintf("проверка команды не удалась: %v", perr))
+			return
+		}
+		if !res.Safe() {
+			reason := res.Reason
+			if reason == "" {
+				reason = fmt.Sprintf("плагин оценил риск команды как %q", res.Risk)
+			}
+			s.deferTerminalCommand(w, sessionID, body.Data, reason)
+			return
+		}
+	}
 	if err := s.terms.Input(sessionID, body.Data); err != nil {
 		writeError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 202, map[string]string{"status": "accepted"})
+}
+
+// deferTerminalCommand переводит команду терминала в режим ожидания
+// подтверждения: шлёт событие confirm в терминал и отвечает 202/pending_confirm
+// либо 409, если по сессии уже есть команда на подтверждении.
+func (s *Server) deferTerminalCommand(w http.ResponseWriter, sessionID, command, reason string) {
+	if err := s.terms.RequestConfirm(sessionID, command, reason); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	writeJSON(w, 202, map[string]string{"status": "pending_confirm"})
+}
+
+// terminalConfirm — решение пользователя по команде терминала,
+// ожидающей подтверждения. При approve команда отправляется в shell.
+func (s *Server) terminalConfirm(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Approved bool `json:"approved"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeError(w, 400, "невалидный JSON")
+		return
+	}
+	sessionID := r.PathValue("id")
+	ws, ok := s.sessionWorkspace(w, r)
+	if !ok {
+		return
+	}
+	command, ok := s.terms.Confirm(sessionID, body.Approved)
+	if !ok {
+		writeError(w, 409, "нет команды, ожидающей подтверждения")
+		return
+	}
+	if !body.Approved {
+		s.terms.Print(sessionID, "[команда отклонена]\n")
+		writeJSON(w, 200, map[string]string{"status": "rejected"})
+		return
+	}
+	if err := s.terms.Ensure(sessionID, ws); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if err := s.terms.Input(sessionID, command); err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "accepted"})
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {

@@ -172,6 +172,15 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
         </select>
       </div>
 
+      <h3>Терминал</h3>
+      <p className="muted small">Плагин из plugins/ анализирует каждую команду терминала; отчёт выводится в терминал, команда выполняется в любом случае</p>
+      <div className="inline wide">
+        <label htmlFor="terminal-plugin">Плагин анализа команд</label>
+        <input id="terminal-plugin" type="text" placeholder="имя каталога в plugins/, например check_cmd"
+          value={form.terminal_plugin ?? ''}
+          onChange={(e) => setForm({ ...form, terminal_plugin: e.target.value })} />
+      </div>
+
       <h3>API-ключи провайдеров</h3>
       <p className="muted small">Ключи хранятся локально в ~/.multis/keys.json</p>
       {providers.filter((p) => p.needs_key).map((p) => (

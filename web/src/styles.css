@@ -348,6 +348,11 @@ input.grow { flex: 1; }
 }
 
 .chat-bottom { display: flex; flex-direction: column; }
+.confirm-dock {
+  padding: 10px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
 .composer {
   position: relative;
   display: flex;

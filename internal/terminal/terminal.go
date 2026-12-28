@@ -20,9 +20,10 @@ import (
 
 // Event — событие терминала для SSE.
 type Event struct {
-	Type    string `json:"type"` // out | done
+	Type    string `json:"type"` // out | done | confirm
 	Content string `json:"content,omitempty"`
 	Code    int    `json:"code,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 const (
@@ -120,15 +121,22 @@ func (s *shell) finish() {
 	}
 }
 
+// pendingCommand — команда, ожидающая подтверждения пользователя.
+type pendingCommand struct {
+	command string
+	reason  string
+}
+
 // Manager управляет shell-сеансами всех AI-сессий.
 type Manager struct {
-	mu     sync.Mutex
-	shells map[string]*shell
+	mu      sync.Mutex
+	shells  map[string]*shell
+	pending map[string]pendingCommand
 }
 
 // NewManager создаёт менеджер терминалов.
 func NewManager() *Manager {
-	return &Manager{shells: map[string]*shell{}}
+	return &Manager{shells: map[string]*shell{}, pending: map[string]pendingCommand{}}
 }
 
 // Ensure гарантирует живой shell сессии в каталоге dir, при необходимости
@@ -206,6 +214,67 @@ func (m *Manager) Input(sessionID, line string) error {
 	return err
 }
 
+// RequestConfirm откладывает команду до подтверждения пользователя:
+// сохраняет её и рассылает событие confirm подписчикам терминала.
+// Ошибка — если по сессии уже есть команда на подтверждении.
+func (m *Manager) RequestConfirm(sessionID, command, reason string) error {
+	m.mu.Lock()
+	if _, ok := m.pending[sessionID]; ok {
+		m.mu.Unlock()
+		return fmt.Errorf("команда уже ожидает подтверждения")
+	}
+	m.pending[sessionID] = pendingCommand{command: command, reason: reason}
+	m.mu.Unlock()
+	m.emit(sessionID, Event{Type: "confirm", Content: command, Reason: reason})
+	return nil
+}
+
+// Confirm снимает ожидающую команду и возвращает её текст при approve.
+// ok=false — по сессии нет ожидающей команды; approved=false — команда
+// отклонена (текст не возвращается).
+func (m *Manager) Confirm(sessionID string, approved bool) (command string, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, exists := m.pending[sessionID]
+	if !exists {
+		return "", false
+	}
+	delete(m.pending, sessionID)
+	if !approved {
+		return "", true
+	}
+	return p.command, true
+}
+
+// emit рассылает событие подписчикам shell без записи в backlog.
+func (m *Manager) emit(sessionID string, ev Event) {
+	m.mu.Lock()
+	sh := m.shells[sessionID]
+	m.mu.Unlock()
+	if sh == nil {
+		return
+	}
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	sh.sendLocked(ev)
+}
+
+// Print выводит текст в терминал сессии без выполнения команды.
+func (m *Manager) Print(sessionID, text string) {
+	m.mu.Lock()
+	sh, ok := m.shells[sessionID]
+	m.mu.Unlock()
+	if !ok {
+		return
+	}
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	if sh.dead {
+		return
+	}
+	sh.emitLocked([]byte(text))
+}
+
 // Subscribe возвращает канал событий shell. Первым событием приходит
 // backlog — последние байты вывода до подписки.
 func (m *Manager) Subscribe(sessionID string) (<-chan Event, func()) {
@@ -238,6 +307,7 @@ func (m *Manager) Remove(sessionID string) {
 	m.mu.Lock()
 	sh, ok := m.shells[sessionID]
 	delete(m.shells, sessionID)
+	delete(m.pending, sessionID)
 	m.mu.Unlock()
 	if !ok {
 		return

@@ -32,7 +32,8 @@ multis-go/
 │   │   └── run_test.go                    # тесты JSON tool_calls
 │   ├── serverlog/serverlog.go             # лог сервера в ~/.multis/server.log
 │   ├── store/store.go                     # JSON-хранилище ~/.multis
-│   ├── terminal/terminal.go               # shell-сеанс сессии для /1
+│   ├── terminal/terminal.go               # shell-сеанс сессии для /1, pending-команды
+│   ├── plugins/plugins.go                 # запуск плагинов plugins/<name> (JSON risk/reason)
 │   ├── tools/
 │   │   ├── tools.go                       # Tool interface и Registry
 │   │   ├── files.go                       # read_file
@@ -62,6 +63,9 @@ multis-go/
 │       ├── types.ts                       # TS types
 │       ├── log.ts                         # client logging -> /api/client-log
 │       └── styles.css                     # styles
+├── plugins/
+│   ├── check_cmd/                         # анализатор команд терминала (manifest.yaml + check_cmd.py)
+│   └── check_cmd2/                        # экспериментальный анализатор
 ├── .gitignore                             # ignored files
 ├── .gitmodules                            # submodule metadata
 ├── AGENTS.md                              # правила проекта

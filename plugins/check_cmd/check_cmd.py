@@ -5,6 +5,7 @@
 текущей директории. Это предпроверка, НЕ гарантия безопасности:
 команду нельзя считать безопасной только по результату анализа.
 """
+import json
 import os
 import re
 import sys
@@ -465,7 +466,11 @@ if __name__ == "__main__":
         print("Использование: check_cmd.py <cwd> <команда>")
         sys.exit(2)
     result = analyze(command, cwd)
-    print(f"команда: {command}")
-    print(f"cwd: {cwd}")
-    print(f"уровень: {result['risk']}")
-    print(f"причина: {result['reason']}")
+    # stdout — машиночитаемый результат для сервера; человекочитаемый
+    # отчёт дублируется в stderr для отладки.
+    print(f"команда: {command}", file=sys.stderr)
+    print(f"cwd: {cwd}", file=sys.stderr)
+    print(f"уровень: {result['risk']}", file=sys.stderr)
+    print(f"причина: {result['reason']}", file=sys.stderr)
+    print(json.dumps({"risk": result["risk"], "reason": result["reason"]},
+                     ensure_ascii=False))

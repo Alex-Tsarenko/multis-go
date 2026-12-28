@@ -151,6 +151,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
   const [showScrollBtn, setShowScrollBtn] = useState(false)
   const [termOutput, setTermOutput] = useState('')
   const [termInput, setTermInput] = useState('')
+  const [termPending, setTermPending] = useState<{ command: string; reason: string } | null>(null)
   const [cmdSel, setCmdSel] = useState(0)
   const bottomRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
@@ -263,6 +264,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     const sid = session.id
     setTermOutput('')
     setTermInput('')
+    setTermPending(null)
     const unsub = subscribeTerminal(sid, (ev: TerminalEvent) => {
       if (sessionIdRef.current !== sid) return
       if (ev.type === 'out' && ev.content) {
@@ -271,6 +273,11 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
         setTermOutput((prev) => {
           const sep = prev === '' || prev.endsWith('\n') ? '' : '\n'
           return prev + `${sep}[exit ${ev.code ?? 0}]\n`
+        })
+      } else if (ev.type === 'confirm') {
+        setTermPending({
+          command: ev.content ?? '',
+          reason: ev.reason ?? 'Команда может быть потенциально опасной',
         })
       }
     })
@@ -288,7 +295,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     if (stickBottom.current) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
     }
-  }, [messages, live, termOutput])
+  }, [messages, live, termOutput, termPending, pendingConfirm])
 
   const onMessagesScroll = () => {
     const el = messagesRef.current
@@ -426,6 +433,18 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     }
   }
 
+  // Решение по команде терминала, ожидающей подтверждения.
+  const termConfirm = async (approved: boolean) => {
+    if (!session) return
+    log('ui', 'terminalConfirm', { session: session.id, approved })
+    try {
+      await api.terminalConfirm(session.id, approved)
+      setTermPending(null)
+    } catch (e) {
+      onError((e as Error).message)
+    }
+  }
+
   const confirm = async (approved: boolean) => {
     if (!session) return
     log('ui', 'confirm', { session: session.id, approved })
@@ -531,9 +550,6 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
             {live.filter((e) => showEvent(e.type)).map((e, i) => (
               <EventRow key={`live-${i}`} ev={e} live />
             ))}
-            {waiting && pendingConfirm && (
-              <ConfirmCard pending={pendingConfirm} onConfirm={confirm} />
-            )}
           </>
         )}
         <div ref={bottomRef} />
@@ -543,6 +559,19 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
       )}
 
       <div className="chat-bottom">
+      {((termActive && termPending) || (!termActive && pendingConfirm)) && (
+        <div className="confirm-dock">
+          {termActive && termPending && (
+            <ConfirmCard
+              pending={{ name: 'terminal', args: termPending.command, reason: termPending.reason }}
+              onConfirm={termConfirm}
+            />
+          )}
+          {!termActive && pendingConfirm && (
+            <ConfirmCard pending={pendingConfirm} onConfirm={confirm} />
+          )}
+        </div>
+      )}
       <div className="composer">
         {sessionsMenu}
         {termActive ? (

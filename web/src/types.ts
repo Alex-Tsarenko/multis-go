@@ -85,6 +85,7 @@ export interface Settings {
     prompt_analyzer_enabled?: boolean | null
     command_checker: string
   }
+  terminal_plugin?: string
 }
 
 export interface StreamEvent {
@@ -95,7 +96,8 @@ export interface StreamEvent {
 }
 
 export interface TerminalEvent {
-  type: 'out' | 'done' | string
+  type: 'out' | 'done' | 'confirm' | string
   content?: string
   code?: number
+  reason?: string
 }

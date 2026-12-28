@@ -61,6 +61,8 @@ export const api = {
   browseWorkspace: () => req<{ path: string }>('POST', '/api/workspace/browse'),
   terminalInput: (id: string, data: string) =>
     req<{ status: string }>('POST', `/api/sessions/${id}/terminal/input`, { data }),
+  terminalConfirm: (id: string, approved: boolean) =>
+    req<{ status: string }>('POST', `/api/sessions/${id}/terminal/confirm`, { approved }),
 }
 
 /** SSE-подписка на события запуска сессии. */
