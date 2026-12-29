@@ -64,8 +64,7 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
     try {
       const s = await api.saveSettings(form)
       onSaved(s)
-      setSaved(true)
-      setTimeout(() => setSaved(false), 1500)
+      onExit()
       setError('')
     } catch (e) {
       setError((e as Error).message)
