@@ -212,11 +212,6 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
           </label>
         </div>
         {loadErr && <div className="muted small helper-model-note">Не удалось загрузить модели: {loadErr}</div>}
-        {requireDecision && (
-          <div className="muted small helper-model-note">
-            Доступны только модели с capability «decision». Текущий Decision API Ollama игнорирует temperature и лимит токенов.
-          </div>
-        )}
       </fieldset>
     )
   }
