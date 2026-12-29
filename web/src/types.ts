@@ -69,6 +69,13 @@ export interface Session {
   messages?: HistoryMessage[]
 }
 
+export interface HelperModel {
+  provider: string
+  model: string
+  temperature?: number | null
+  max_tokens?: number | null
+}
+
 export interface Settings {
   workspace: string
   display_filters: {
@@ -80,8 +87,11 @@ export interface Settings {
     errors: boolean
   }
   max_run_steps: number
-  helper_templates: {
-    prompt_analyzer: string
+  helper_models: {
+    decision: HelperModel
+    text: HelperModel
+  }
+  helpers: {
     prompt_analyzer_enabled?: boolean | null
   }
   terminal_plugin?: string

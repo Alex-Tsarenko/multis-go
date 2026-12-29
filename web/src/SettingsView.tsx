@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { log } from './log'
-import type { SessionTemplate, ProviderInfo, Settings } from './types'
+import type { HelperModel, ModelInfo, ProviderInfo, Settings } from './types'
 
 interface Props {
   settings: Settings
@@ -9,12 +9,14 @@ interface Props {
   onExit: () => void
 }
 
+const emptyHelperModel: HelperModel = { provider: '', model: '', temperature: null, max_tokens: null }
+
 export function SettingsView({ settings, onSaved, onExit }: Props) {
   const [form, setForm] = useState<Settings>(settings)
   const [providers, setProviders] = useState<ProviderInfo[]>([])
-  const [templates, setTemplates] = useState<SessionTemplate[]>([])
-  // provider → model id → capabilities (из /api/providers/{id}/models)
-  const [modelCaps, setModelCaps] = useState<Record<string, Record<string, string[]>>>({})
+  // provider → список моделей (из /api/providers/{id}/models)
+  const [modelsByProvider, setModelsByProvider] = useState<Record<string, ModelInfo[]>>({})
+  const [modelErrors, setModelErrors] = useState<Record<string, string>>({})
   const [keys, setKeys] = useState<Record<string, { key_set: boolean; key_preview: string }>>({})
   const [keyInputs, setKeyInputs] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(false)
@@ -24,6 +26,23 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
     setForm(settings)
   }, [settings])
 
+  const loadModels = (provider: string) => {
+    if (!provider || modelsByProvider[provider] !== undefined) return
+    api.models(provider)
+      .then((ms) => {
+        setModelsByProvider((prev) => ({ ...prev, [provider]: ms }))
+        setModelErrors((prev) => {
+          const next = { ...prev }
+          delete next[provider]
+          return next
+        })
+      })
+      .catch((e: Error) => {
+        setModelsByProvider((prev) => ({ ...prev, [provider]: [] }))
+        setModelErrors((prev) => ({ ...prev, [provider]: e.message }))
+      })
+  }
+
   useEffect(() => {
     api.providers().then(async (ps) => {
       setProviders(ps)
@@ -32,24 +51,13 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
       )
       setKeys(Object.fromEntries(entries))
     }).catch(() => {})
-    api.sessionTemplates().then(async (ps) => {
-      setTemplates(ps)
-      const provs = [...new Set(ps.map((p) => p.provider))]
-      const entries = await Promise.all(
-        provs.map(async (pr) => {
-          try {
-            const ms = await api.models(pr)
-            const byModel: Record<string, string[]> = {}
-            for (const m of ms) byModel[m.id] = m.capabilities ?? []
-            return [pr, byModel] as const
-          } catch {
-            return [pr, {}] as const
-          }
-        }),
-      )
-      setModelCaps(Object.fromEntries(entries))
-    }).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    const hm = form.helper_models
+    if (hm?.decision?.provider) loadModels(hm.decision.provider)
+    if (hm?.text?.provider) loadModels(hm.text.provider)
+  }, [form.helper_models?.decision?.provider, form.helper_models?.text?.provider])
 
   const save = async () => {
     log('ui', 'saveSettings', { workspace: form.workspace, max_run_steps: form.max_run_steps })
@@ -90,32 +98,127 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
   const setFilter = (k: keyof typeof f, v: boolean) =>
     setForm({ ...form, display_filters: { ...f, [k]: v } })
 
-  const ht = form.helper_templates ?? { prompt_analyzer: '' }
-  const setHelper = (k: keyof typeof ht, v: string) =>
-    setForm({ ...form, helper_templates: { ...ht, [k]: v } })
-  const analyzerOn = ht.prompt_analyzer_enabled !== false
+  const hm = {
+    decision: form.helper_models?.decision ?? emptyHelperModel,
+    text: form.helper_models?.text ?? emptyHelperModel,
+  }
+  const setHelperModel = (slot: 'decision' | 'text', patch: Partial<HelperModel>) =>
+    setForm({
+      ...form,
+      helper_models: {
+        ...hm,
+        [slot]: { ...hm[slot], ...patch },
+      },
+    })
+
+  const helpers = form.helpers ?? {}
+  const analyzerOn = helpers.prompt_analyzer_enabled !== false
   const setAnalyzerOn = (v: boolean) =>
-    setForm({ ...form, helper_templates: { ...ht, prompt_analyzer_enabled: v } })
+    setForm({ ...form, helpers: { ...helpers, prompt_analyzer_enabled: v } })
 
-  // Есть ли у модели шаблона capability (например, "decision").
-  // Если провайдер не сообщает capabilities — считаем, что данных нет.
-  const hasCapability = (t: SessionTemplate, cap: string) =>
-    (modelCaps[t.provider]?.[t.model] ?? []).includes(cap)
+  const parseOptionalFloat = (v: string): number | null => {
+    if (v.trim() === '') return null
+    const n = parseFloat(v)
+    return Number.isFinite(n) ? n : null
+  }
+  const parseOptionalInt = (v: string): number | null => {
+    if (v.trim() === '') return null
+    const n = parseInt(v, 10)
+    return Number.isFinite(n) ? n : null
+  }
 
-  const templateOptions = (list: SessionTemplate[], value: string, exclude?: (t: SessionTemplate) => boolean) => (
-    <>
-      <option value="">— не назначен —</option>
-      {list.map((t) => (
-        <option key={t.id} value={t.id} disabled={exclude?.(t)}>
-          {t.name}{t.enabled ? '' : ' (отключён)'} — {t.provider}/{t.model}
-          {exclude?.(t) ? ' — нет capability decision' : ''}
-        </option>
-      ))}
-      {value && !list.some((t) => t.id === value) && (
-        <option value={value}>{value} (шаблон не найден)</option>
-      )}
-    </>
-  )
+  const renderHelperModel = (
+    slot: 'decision' | 'text',
+    title: string,
+    description: string,
+    requireDecision: boolean,
+  ) => {
+    const model = hm[slot]
+    const list = model.provider ? (modelsByProvider[model.provider] ?? []) : []
+    const loadErr = model.provider ? modelErrors[model.provider] : ''
+    const hasCurrent = model.model && list.some((m) => m.id === model.model)
+    return (
+      <fieldset className="form-group helper-model-card">
+        <legend>{title}</legend>
+        <p className="muted small helper-model-desc">{description}</p>
+        <div className="form-grid helper-model-grid">
+          <label>
+            Провайдер
+            <select
+              aria-label={`Провайдер (${title})`}
+              value={model.provider}
+              onChange={(e) => {
+                const provider = e.target.value
+                setHelperModel(slot, { provider, model: '' })
+                if (provider) loadModels(provider)
+              }}
+            >
+              <option value="">— не выбран —</option>
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>{p.id}</option>
+              ))}
+              {model.provider && !providers.some((p) => p.id === model.provider) && (
+                <option value={model.provider}>{model.provider}</option>
+              )}
+            </select>
+          </label>
+          <label>
+            Модель
+            <select
+              aria-label={`Модель (${title})`}
+              value={model.model}
+              disabled={!model.provider}
+              onChange={(e) => setHelperModel(slot, { model: e.target.value })}
+            >
+              <option value="">— не выбрана —</option>
+              {list.map((m) => {
+                const noCap = requireDecision && !(m.capabilities ?? []).includes('decision')
+                return (
+                  <option key={m.id} value={m.id} disabled={noCap}>
+                    {m.name || m.id}{noCap ? ' — нет capability decision' : ''}
+                  </option>
+                )
+              })}
+              {model.model && !hasCurrent && (
+                <option value={model.model}>{model.model}</option>
+              )}
+            </select>
+          </label>
+          <label>
+            Temperature
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              max="2"
+              placeholder="по умолчанию"
+              aria-label={`Temperature (${title})`}
+              value={model.temperature ?? ''}
+              onChange={(e) => setHelperModel(slot, { temperature: parseOptionalFloat(e.target.value) })}
+            />
+          </label>
+          <label>
+            Макс. токенов
+            <input
+              type="number"
+              step="1"
+              min="1"
+              placeholder="по умолчанию"
+              aria-label={`Макс. токенов (${title})`}
+              value={model.max_tokens ?? ''}
+              onChange={(e) => setHelperModel(slot, { max_tokens: parseOptionalInt(e.target.value) })}
+            />
+          </label>
+        </div>
+        {loadErr && <div className="muted small helper-model-note">Не удалось загрузить модели: {loadErr}</div>}
+        {requireDecision && (
+          <div className="muted small helper-model-note">
+            Доступны только модели с capability «decision». Текущий Decision API Ollama игнорирует temperature и лимит токенов.
+          </div>
+        )}
+      </fieldset>
+    )
+  }
 
   return (
     <div className="settings">
@@ -156,17 +259,32 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
         </section>
       </div>
 
-      <h3>Вспомогательные роли</h3>
-      <div className="inline wide helper-analyzer-row">
+      <h3>Вспомогательные модели</h3>
+      <div className="helper-models-grid">
+        {renderHelperModel(
+          'decision',
+          'Decision-модель',
+          'Быстрая модель для выбора варианта из списка (например, команда или чат).',
+          true,
+        )}
+        {renderHelperModel(
+          'text',
+          'Текстовая модель',
+          'Быстрая модель для коротких вспомогательных текстовых задач (на будущее).',
+          false,
+        )}
+      </div>
+
+      <h3>Помощники</h3>
+      <div className="inline wide helper-row">
         <label className="checkbox">
           <input type="checkbox" checked={analyzerOn} onChange={(e) => setAnalyzerOn(e.target.checked)} />
           Анализ prompt-а
         </label>
-        <select id="helper-prompt-analyzer" aria-label="Модель анализа prompt-а" value={ht.prompt_analyzer}
-          onChange={(e) => setHelper('prompt_analyzer', e.target.value)}>
-          {templateOptions(templates, ht.prompt_analyzer, (t) => !hasCapability(t, 'decision'))}
-        </select>
-        <span className="muted small">доступны только модели с capability «decision»</span>
+        <span className="muted small">использует Decision-модель</span>
+        {analyzerOn && (!hm.decision.provider || !hm.decision.model) && (
+          <span className="warn small">модель не выбрана — шаг пропускается</span>
+        )}
       </div>
       <h3>Терминал</h3>
       <div className="inline wide">

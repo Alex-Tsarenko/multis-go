@@ -42,27 +42,75 @@ type APIKey struct {
 
 // Settings — настройки приложения.
 type Settings struct {
-	Workspace       string          `yaml:"workspace,omitempty" json:"workspace"`
-	DisplayFilters  DisplayFilters  `yaml:"display_filters" json:"display_filters"`
-	MaxRunSteps     int             `yaml:"max_run_steps,omitempty" json:"max_run_steps"`
-	HelperTemplates HelperTemplates `yaml:"helper_templates" json:"helper_templates"`
+	Workspace      string         `yaml:"workspace,omitempty" json:"workspace"`
+	DisplayFilters DisplayFilters `yaml:"display_filters" json:"display_filters"`
+	MaxRunSteps    int            `yaml:"max_run_steps,omitempty" json:"max_run_steps"`
+	HelperModels   HelperModels   `yaml:"helper_models" json:"helper_models"`
+	Helpers        Helpers        `yaml:"helpers" json:"helpers"`
 	// TerminalPlugin — имя плагина из plugins/, анализирующего команды терминала.
 	TerminalPlugin string `yaml:"terminal_plugin,omitempty" json:"terminal_plugin"`
+
+	// legacyPromptAnalyzerTemplate хранит ID шаблона из старых настроек
+	// (helper_templates.prompt_analyzer) только на время загрузки для миграции.
+	legacyPromptAnalyzerTemplate string
 }
 
-// HelperTemplates — назначение вспомогательных агентов: ID шаблонов сессий.
-// Пустое значение — вспомогательный агент не назначен.
-type HelperTemplates struct {
-	// PromptAnalyzer — агент, анализирующий prompt-ы пользователя.
-	PromptAnalyzer string `yaml:"prompt_analyzer,omitempty" json:"prompt_analyzer"`
-	// PromptAnalyzerEnabled — включает/выключает анализ prompt-ов.
-	// nil означает «включён» (поведение по умолчанию для старых настроек).
+// HelperModels — две глобальные лёгкие вспомогательные LLM (отдельно от шаблонов сессий).
+type HelperModels struct {
+	// Decision — модель с capability "decision" для задач выбора варианта.
+	Decision HelperModel `yaml:"decision" json:"decision"`
+	// Text — быстрая текстовая модель для коротких вспомогательных текстовых задач.
+	Text HelperModel `yaml:"text" json:"text"`
+}
+
+// HelperModel — прямое указание провайдера, модели и базовых параметров.
+type HelperModel struct {
+	Provider    string   `yaml:"provider,omitempty" json:"provider"`
+	Model       string   `yaml:"model,omitempty" json:"model"`
+	Temperature *float64 `yaml:"temperature,omitempty" json:"temperature,omitempty"`
+	MaxTokens   *int     `yaml:"max_tokens,omitempty" json:"max_tokens,omitempty"`
+}
+
+// Configured сообщает, заданы ли провайдер и модель.
+func (m HelperModel) Configured() bool {
+	return m.Provider != "" && m.Model != ""
+}
+
+// Helpers — глобальные переключатели вспомогательных операций программы.
+// Каждому помощнику приложение само сопоставляет тип модели (decision или text).
+type Helpers struct {
+	// PromptAnalyzerEnabled — включает/выключает анализ prompt-ов (использует HelperModels.Decision).
+	// nil означает «включён» (поведение по умолчанию).
 	PromptAnalyzerEnabled *bool `yaml:"prompt_analyzer_enabled,omitempty" json:"prompt_analyzer_enabled"`
 }
 
-// PromptAnalyzerOn возвращает, включён ли анализ prompt-ов.
-func (h HelperTemplates) PromptAnalyzerOn() bool {
+// PromptAnalyzerOn возвращает, включён ли помощник «Анализ prompt-а».
+func (h Helpers) PromptAnalyzerOn() bool {
 	return h.PromptAnalyzerEnabled == nil || *h.PromptAnalyzerEnabled
+}
+
+// legacyHelperTemplates — старый формат настроек для миграции.
+type legacyHelperTemplates struct {
+	PromptAnalyzer        string `yaml:"prompt_analyzer,omitempty" json:"prompt_analyzer"`
+	PromptAnalyzerEnabled *bool  `yaml:"prompt_analyzer_enabled,omitempty" json:"prompt_analyzer_enabled"`
+}
+
+func (s *Settings) applyLegacy(ht, ha *legacyHelperTemplates, maxAgentSteps *int) {
+	legacy := ht
+	if legacy == nil {
+		legacy = ha
+	}
+	if legacy != nil {
+		if s.Helpers.PromptAnalyzerEnabled == nil && legacy.PromptAnalyzerEnabled != nil {
+			s.Helpers.PromptAnalyzerEnabled = legacy.PromptAnalyzerEnabled
+		}
+		if !s.HelperModels.Decision.Configured() && legacy.PromptAnalyzer != "" {
+			s.legacyPromptAnalyzerTemplate = legacy.PromptAnalyzer
+		}
+	}
+	if s.MaxRunSteps == 0 && maxAgentSteps != nil {
+		s.MaxRunSteps = *maxAgentSteps
+	}
 }
 
 // DisplayFilters — какие типы событий показывать в интерфейсе.
@@ -84,24 +132,20 @@ func DefaultSettings() Settings {
 }
 
 // UnmarshalJSON читает настройки и поддерживает legacy-ключи
-// helper_agents и max_agent_steps.
+// helper_templates, helper_agents и max_agent_steps.
 func (s *Settings) UnmarshalJSON(data []byte) error {
 	type plain Settings
 	var aux struct {
 		plain
-		HelperAgents  *HelperTemplates `json:"helper_agents"`
-		MaxAgentSteps *int             `json:"max_agent_steps"`
+		HelperTemplates *legacyHelperTemplates `json:"helper_templates"`
+		HelperAgents    *legacyHelperTemplates `json:"helper_agents"`
+		MaxAgentSteps   *int                   `json:"max_agent_steps"`
 	}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
 	*s = Settings(aux.plain)
-	if s.HelperTemplates == (HelperTemplates{}) && aux.HelperAgents != nil {
-		s.HelperTemplates = *aux.HelperAgents
-	}
-	if s.MaxRunSteps == 0 && aux.MaxAgentSteps != nil {
-		s.MaxRunSteps = *aux.MaxAgentSteps
-	}
+	s.applyLegacy(aux.HelperTemplates, aux.HelperAgents, aux.MaxAgentSteps)
 	return nil
 }
 
@@ -109,20 +153,16 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 func (s *Settings) UnmarshalYAML(node *yaml.Node) error {
 	type plain Settings
 	var aux struct {
-		plain         `yaml:",inline"`
-		HelperAgents  *HelperTemplates `yaml:"helper_agents"`
-		MaxAgentSteps *int             `yaml:"max_agent_steps"`
+		plain           `yaml:",inline"`
+		HelperTemplates *legacyHelperTemplates `yaml:"helper_templates"`
+		HelperAgents    *legacyHelperTemplates `yaml:"helper_agents"`
+		MaxAgentSteps   *int                   `yaml:"max_agent_steps"`
 	}
 	if err := node.Decode(&aux); err != nil {
 		return err
 	}
 	*s = Settings(aux.plain)
-	if s.HelperTemplates == (HelperTemplates{}) && aux.HelperAgents != nil {
-		s.HelperTemplates = *aux.HelperAgents
-	}
-	if s.MaxRunSteps == 0 && aux.MaxAgentSteps != nil {
-		s.MaxRunSteps = *aux.MaxAgentSteps
-	}
+	s.applyLegacy(aux.HelperTemplates, aux.HelperAgents, aux.MaxAgentSteps)
 	return nil
 }
 
@@ -389,6 +429,8 @@ func (s *Store) SetKey(provider, key string) error {
 func (s *Store) SettingsPath() string { return s.path("settings.json") }
 
 // LoadSettings читает настройки (при отсутствии — значения по умолчанию).
+// При наличии legacy-настройки helper_templates.prompt_analyzer переносит
+// provider/model из соответствующего шаблона сессии в helper_models.decision.
 func (s *Store) LoadSettings() (Settings, error) {
 	var st Settings
 	if err := s.loadData("settings", &st); err != nil {
@@ -399,6 +441,15 @@ func (s *Store) LoadSettings() (Settings, error) {
 	}
 	if st.MaxRunSteps == 0 {
 		st.MaxRunSteps = DefaultSettings().MaxRunSteps
+	}
+	if st.legacyPromptAnalyzerTemplate != "" && !st.HelperModels.Decision.Configured() {
+		if tpl, err := s.GetSessionTemplate(st.legacyPromptAnalyzerTemplate); err == nil && tpl.Provider != "" && tpl.Model != "" {
+			st.HelperModels.Decision = HelperModel{
+				Provider: tpl.Provider,
+				Model:    tpl.Model,
+			}
+		}
+		st.legacyPromptAnalyzerTemplate = ""
 	}
 	return st, nil
 }

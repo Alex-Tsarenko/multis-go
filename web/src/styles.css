@@ -602,10 +602,11 @@ h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
 .settings-limit-row { display: flex; align-items: center; gap: 18px; margin-top: 28px; }
 .settings-limit-row h3 { margin: 0; }
 .settings-limit-row input { width: 92px; }
-.helper-analyzer-row { flex-wrap: nowrap; align-items: center; }
-.helper-analyzer-row .checkbox { flex: none; }
-.helper-analyzer-row select { flex: 1; min-width: 240px; }
-.helper-analyzer-row > span { flex: none; white-space: nowrap; }
+.helper-models-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.helper-model-card { margin-top: 0; }
+.helper-model-desc { margin: 0 0 6px; }
+.helper-model-note { margin-top: 10px; }
+.helper-row { flex-wrap: wrap; align-items: center; gap: 12px; }
 .settings-table { width: 100%; border-collapse: collapse; text-align: left; }
 .settings-table th, .settings-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); }
 .settings-table thead th { color: var(--text-faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -697,7 +698,5 @@ h3 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; }
   .settings-keys-table th:last-child { width: 82px; }
   .settings-keys-table button { padding: 7px 8px; }
   .settings-overview { grid-template-columns: 1fr; gap: 0; }
-  .helper-analyzer-row { flex-wrap: wrap; }
-  .helper-analyzer-row select { flex: 1 1 100%; min-width: 0; }
-  .helper-analyzer-row > span { white-space: normal; }
+  .helper-models-grid { grid-template-columns: 1fr; }
 }
