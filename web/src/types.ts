@@ -63,6 +63,7 @@ export interface HistoryMessage {
 
 export interface Session {
   id: string
+  title?: string
   template_id: string
   workspace: string
   created_at: string

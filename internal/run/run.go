@@ -248,8 +248,12 @@ func (m *Manager) drainEvents(sessionID string) []Event {
 // saveSession сохраняет сессию, если она ещё существует
 // (защита от воскрешения файла после удаления сессии).
 func (m *Manager) saveSession(sess store.Session) {
-	if _, err := m.store.LoadSession(sess.ID); err != nil {
+	existing, err := m.store.LoadSession(sess.ID)
+	if err != nil {
 		return
+	}
+	if sess.Title == "" && existing.Title != "" {
+		sess.Title = existing.Title
 	}
 	_ = m.store.SaveSession(sess)
 }
@@ -314,6 +318,9 @@ func (m *Manager) runLoop(ctx context.Context, sessionID string, sess store.Sess
 	if isInterfaceCommandName(slashName) {
 		m.runInterfaceCommand(ctx, sessionID, &sess, slashName, slashRest)
 		return
+	}
+	if sess.Title == "" {
+		go m.generateSessionTitle(sessionID, settings, prompt)
 	}
 	if command != "" {
 		m.runDirectCommand(ctx, sessionID, &sess, ws, command)

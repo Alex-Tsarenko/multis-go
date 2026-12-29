@@ -175,6 +175,7 @@ type Message struct {
 // Session — AI-сессия диалога.
 type Session struct {
 	ID                string           `yaml:"id" json:"id"`
+	Title             string           `yaml:"title,omitempty" json:"title,omitempty"`
 	SessionTemplateID string           `yaml:"template_id" json:"template_id"`
 	Workspace         string           `yaml:"workspace" json:"workspace"`
 	CreatedAt         string           `yaml:"created_at" json:"created_at"`

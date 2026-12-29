@@ -192,7 +192,7 @@ export default function App() {
             )}
             {sessions.map((s) => (
               <div key={s.id} className={`session-item ${current?.id === s.id ? 'active' : ''}`}>
-                <span onClick={() => { setShowSessions(false); openSession(s.id) }} title={s.workspace}>{s.id.slice(-6)} · {templateName(sessionTemplates, s.template_id)}</span>
+                <span onClick={() => { setShowSessions(false); openSession(s.id) }} title={s.workspace}>{s.title || `${s.id.slice(-6)} · ${templateName(sessionTemplates, s.template_id)}`}</span>
                 <button className="danger" onClick={() => deleteSession(s.id)} aria-label={`Удалить сессию ${s.id.slice(-6)}`}>×</button>
               </div>
             ))}

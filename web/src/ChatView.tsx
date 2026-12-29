@@ -315,6 +315,10 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
     switch (ev.type) {
       case 'status': {
         const st = ev.content ?? ''
+        if (st === 'title_updated') {
+          reload()
+          break
+        }
         setRunStatus(st)
         if (st === 'done' || st === 'error' || st === 'stopped' || st === 'idle') {
           setLive([]) // история сессии уже содержит prompt и результаты запуска
@@ -627,7 +631,7 @@ export function ChatView({ session, template, hasSessionTemplates, settings, bui
 
       <div className="chat-header">
         <div className="chat-title">
-          <span className="chat-name">Сессия …{session.id.slice(-8)}</span>
+          <span className="chat-name">{session.title || `Сессия …${session.id.slice(-8)}`}</span>
           <span className={`status-badge st-${runStatus === 'waiting_confirm' ? 'waiting' : runStatus}`}>
             {statusLabel(runStatus)}
           </span>
