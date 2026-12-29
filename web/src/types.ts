@@ -83,7 +83,6 @@ export interface Settings {
   helper_templates: {
     prompt_analyzer: string
     prompt_analyzer_enabled?: boolean | null
-    command_checker: string
   }
   terminal_plugin?: string
 }

@@ -58,8 +58,6 @@ type HelperTemplates struct {
 	// PromptAnalyzerEnabled — включает/выключает анализ prompt-ов.
 	// nil означает «включён» (поведение по умолчанию для старых настроек).
 	PromptAnalyzerEnabled *bool `yaml:"prompt_analyzer_enabled,omitempty" json:"prompt_analyzer_enabled"`
-	// CommandChecker — агент, проверяющий shell-команды на угрозы.
-	CommandChecker string `yaml:"command_checker,omitempty" json:"command_checker"`
 }
 
 // PromptAnalyzerOn возвращает, включён ли анализ prompt-ов.

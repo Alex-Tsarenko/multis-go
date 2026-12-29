@@ -90,7 +90,7 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
   const setFilter = (k: keyof typeof f, v: boolean) =>
     setForm({ ...form, display_filters: { ...f, [k]: v } })
 
-  const ht = form.helper_templates ?? { prompt_analyzer: '', command_checker: '' }
+  const ht = form.helper_templates ?? { prompt_analyzer: '' }
   const setHelper = (k: keyof typeof ht, v: string) =>
     setForm({ ...form, helper_templates: { ...ht, [k]: v } })
   const analyzerOn = ht.prompt_analyzer_enabled !== false
@@ -127,53 +127,48 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
         </div>
       )}
 
-      <h3>Лимит шагов запуска</h3>
-      <input type="number" min="1" max="100" value={form.max_run_steps || 20}
-        onChange={(e) => setForm({ ...form, max_run_steps: parseInt(e.target.value) || 20 })} />
+      <div className="settings-overview">
+        <div className="settings-limit-row">
+          <h3>Лимит шагов запуска</h3>
+          <input type="number" min="1" max="100" value={form.max_run_steps || 20}
+            onChange={(e) => setForm({ ...form, max_run_steps: parseInt(e.target.value) || 20 })} />
+        </div>
 
-      <h3>Фильтры отображения</h3>
-      <div className="filters">
-        {([
-          ['reasoning', 'Рассуждения'],
-          ['model_text', 'Текст модели'],
-          ['tool_calls', 'Вызовы инструментов'],
-          ['tool_results', 'Результаты инструментов'],
-          ['confirmations', 'Запросы подтверждения'],
-          ['errors', 'Ошибки'],
-        ] as const).map(([k, label]) => (
-          <label key={k} className="checkbox">
-            <input type="checkbox" checked={f[k]} onChange={(e) => setFilter(k, e.target.checked)} />
-            {label}
-          </label>
-        ))}
+        <section className="settings-filter-section">
+          <h3>Фильтры отображения</h3>
+          <table className="settings-table settings-filter-table">
+            <tbody>
+            {([
+              ['reasoning', 'Рассуждения'],
+              ['model_text', 'Текст модели'],
+              ['tool_calls', 'Вызовы инструментов'],
+              ['tool_results', 'Результаты инструментов'],
+              ['confirmations', 'Запросы подтверждения'],
+              ['errors', 'Ошибки'],
+            ] as const).map(([k, label]) => (
+              <tr key={k}>
+                <th scope="row">{label}</th>
+                <td><input type="checkbox" checked={f[k]} aria-label={label} onChange={(e) => setFilter(k, e.target.checked)} /></td>
+              </tr>
+            ))}
+            </tbody>
+          </table>
+        </section>
       </div>
 
       <h3>Вспомогательные роли</h3>
-      <p className="muted small">Шаблоны сессий для вспомогательных ролей внутри запуска</p>
-      <div className="inline wide">
+      <div className="inline wide helper-analyzer-row">
         <label className="checkbox">
           <input type="checkbox" checked={analyzerOn} onChange={(e) => setAnalyzerOn(e.target.checked)} />
           Анализ prompt-а
         </label>
-      </div>
-      <div className="inline wide">
-        <label htmlFor="helper-prompt-analyzer">Анализ prompt-а пользователя</label>
-        <select id="helper-prompt-analyzer" value={ht.prompt_analyzer} disabled={!analyzerOn}
+        <select id="helper-prompt-analyzer" aria-label="Модель анализа prompt-а" value={ht.prompt_analyzer}
           onChange={(e) => setHelper('prompt_analyzer', e.target.value)}>
           {templateOptions(templates, ht.prompt_analyzer, (t) => !hasCapability(t, 'decision'))}
         </select>
         <span className="muted small">доступны только модели с capability «decision»</span>
       </div>
-      <div className="inline wide">
-        <label htmlFor="helper-command-checker">Проверка shell-команд на угрозы</label>
-        <select id="helper-command-checker" value={ht.command_checker}
-          onChange={(e) => setHelper('command_checker', e.target.value)}>
-          {templateOptions(templates, ht.command_checker)}
-        </select>
-      </div>
-
       <h3>Терминал</h3>
-      <p className="muted small">Плагин из plugins/ анализирует каждую команду терминала; отчёт выводится в терминал, команда выполняется в любом случае</p>
       <div className="inline wide">
         <label htmlFor="terminal-plugin">Плагин анализа команд</label>
         <input id="terminal-plugin" type="text" placeholder="имя каталога в plugins/, например check_cmd"
@@ -182,20 +177,22 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
       </div>
 
       <h3>API-ключи провайдеров</h3>
-      <p className="muted small">Ключи хранятся локально в ~/.multis/keys.json</p>
-      {providers.filter((p) => p.needs_key).map((p) => (
-        <div key={p.id} className="inline wide key-row">
-          <span className="provider-name">{p.id}</span>
-          <span className="muted">{keys[p.id]?.key_set ? `установлен (${keys[p.id].key_preview})` : 'не задан'}</span>
-          <input
-            type="password"
-            placeholder={keys[p.id]?.key_set ? 'новый ключ…' : 'API-ключ…'}
-            value={keyInputs[p.id] ?? ''}
-            onChange={(e) => setKeyInputs({ ...keyInputs, [p.id]: e.target.value })}
-          />
-          <button onClick={() => saveKey(p.id)} disabled={!keyInputs[p.id]} aria-label={`Сохранить ключ ${p.id}`}>Сохранить</button>
-        </div>
-      ))}
+      <table className="settings-table settings-keys-table">
+        <thead><tr><th>Провайдер</th><th>Статус</th><th>Новый API-ключ</th><th></th></tr></thead>
+        <tbody>
+          {providers.filter((p) => p.needs_key).map((p) => (
+            <tr key={p.id}>
+              <th scope="row" className="provider-name">{p.id}</th>
+              <td className="muted">{keys[p.id]?.key_set ? `установлен (${keys[p.id].key_preview})` : 'не задан'}</td>
+              <td><input type="password" aria-label={`Новый API-ключ ${p.id}`}
+                placeholder={keys[p.id]?.key_set ? 'новый ключ…' : 'API-ключ…'}
+                value={keyInputs[p.id] ?? ''}
+                onChange={(e) => setKeyInputs({ ...keyInputs, [p.id]: e.target.value })} /></td>
+              <td><button onClick={() => saveKey(p.id)} disabled={!keyInputs[p.id]} aria-label={`Сохранить ключ ${p.id}`}>Сохранить</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
       <div className="form-actions">
         <button className="primary" onClick={save} aria-label="Сохранить настройки">Сохранить настройки</button>
