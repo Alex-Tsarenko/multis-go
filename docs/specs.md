@@ -72,6 +72,7 @@ internal/
   tools/             — read_file, write_file, edit, run_command
   workspace/         — jail рабочей области: resolve путей, проверка границ
   terminal/          — постоянный shell-сеанс сессии для режима /1
+  plugins/           — запуск внешних плагинов из plugins/ (анализ команд терминала)
   serverlog/         — лог-файл сервера (~/.multis/server.log), /clearlog
   api/               — HTTP handlers: шаблоны сессий, AI-сессии, чат, SSE,
                        подтверждения, терминал
@@ -189,7 +190,7 @@ REST + SSE, без аутентификации; сервер слушает т�
 
 - Для каждой AI-сессии лениво запускается `/bin/sh` с `Dir` = `Session.Workspace`; stdin/stdout/stderr — пайпы, `TERM=dumb`. Состояние shell (cwd, переменные) живёт до удаления сессии или команды `exit`.
 - `POST /terminal/input` принимает одну строку (`data`, без `\n`); к ней добавляется маркер `printf '\n__MDONE__%d__\n' "$?"`. Читающие горутины сканируют поток по маркеру: текст до маркера рассылается как событие `out`, сам маркер превращается в событие `done` с кодом выхода; маркер вырезается из вывода. Часть потока длиной до возможного маркера удерживается до следующего чтения.
-- `GET /terminal/events` — SSE (`event: terminal`, JSON `{type: out|done, content, code}`); при подписке сначала отправляется backlog — последние до 128 КБ вывода.
+- `GET /terminal/events` — SSE (`event: terminal`, JSON `{type: out|done|confirm, content, code, reason}`); при подписке сначала отправляется backlog — последние до 128 КБ вывода.
 - `/1` и `/0` — клиентские встроенные команды (App.tsx), терминал не связан с ReAct-циклом и не использует классификатор опасности: это прямой ввод пользователя. Вывод не попадает в историю сессии и не передаётся провайдерам.
 - Если в `settings.terminal_plugin` задано имя плагина, каждая строка `POST /terminal/input` перед выполнением передаётся плагину (`internal/plugins.Check`: `python3 plugins/<name>/<entrypoint> <workspace> <command>`, entrypoint читается из `plugins/<name>/manifest.yaml`, таймаут 20 с). Плагин возвращает JSON `{risk, reason}`; `risk=safe` — команда выполняется сразу. Любая другая оценка (`unknown`/`medium`/`high`), невалидный ответ или ошибка плагина — команда откладывается: сервер рассылает в терминал событие `confirm` и отвечает `202 pending_confirm`, UI показывает предупреждение с кнопками «Подтвердить/Отклонить». `POST /terminal/confirm {approved}` выполняет отложенную команду (`approved=true`) или печатает `[команда отклонена]` (`approved=false`); без ожидающей команды — 409, при уже ожидающей — тоже 409. Отложенная команда хранится в памяти `terminal.Manager` и не переживает перезапуск сервера.
 - Shell удаляется вместе с AI-сессией (`Manager.Remove`).

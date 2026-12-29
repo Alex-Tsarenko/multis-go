@@ -29,9 +29,12 @@ multis-go/
 │   ├── run/
 │   │   ├── run.go                         # ReAct loop, состояния, события, подтверждения
 │   │   ├── prompt_commands.go             # slash-команды, prompt analyzer, прямой запуск команд
+│   │   ├── prompt_analyzer_test.go        # тесты prompt analyzer
 │   │   └── run_test.go                    # тесты JSON tool_calls
 │   ├── serverlog/serverlog.go             # лог сервера в ~/.multis/server.log
-│   ├── store/store.go                     # JSON-хранилище ~/.multis
+│   ├── store/
+│   │   ├── store.go                       # JSON-хранилище ~/.multis
+│   │   └── store_test.go                  # тесты store
 │   ├── terminal/terminal.go               # shell-сеанс сессии для /1, pending-команды
 │   ├── plugins/plugins.go                 # запуск плагинов plugins/<name> (JSON risk/reason)
 │   ├── tools/
@@ -40,7 +43,8 @@ multis-go/
 │   │   ├── write.go                       # write_file, edit
 │   │   ├── run.go                         # run_command
 │   │   ├── classify.go                    # классификация safe/dangerous команд
-│   │   └── classify_test.go               # тесты классификатора
+│   │   ├── classify_test.go               # тесты классификатора
+│   │   └── tools_test.go                  # тесты инструментов
 │   ├── webui/
 │   │   ├── webui.go                       # embed.FS для dist
 │   │   └── dist/                          # собранная SPA для embed

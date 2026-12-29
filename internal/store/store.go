@@ -1,4 +1,4 @@
-// Package store загружает и сохраняет данные приложения в YAML-файлах.
+// Package store загружает и сохраняет данные приложения в JSON-файлах (legacy YAML читается для миграции).
 package store
 
 import (
