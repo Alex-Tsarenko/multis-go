@@ -165,6 +165,7 @@ export function SettingsView({ settings, onSaved, onExit }: Props) {
           <label>
             Модель
             <select
+              className="model-select"
               aria-label={`Модель (${title})`}
               value={model.model}
               disabled={!model.provider}
